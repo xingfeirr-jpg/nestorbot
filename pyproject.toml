@@ -1,0 +1,93 @@
+[project]
+name = "nestorbot"
+version = "0.1.0"
+description = "A lightweight personal AI assistant"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "nestorhuang"}
+]
+readme = "README.md"
+keywords = ["ai", "agent", "chatbot", "telegram"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    # CLI & Terminal
+    "typer>=0.9.0",
+    "rich>=13.0.0",
+    
+    # LLM
+    "litellm>=1.0.0",
+    
+    # Configuration
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    
+    # HTTP & Networking
+    "httpx>=0.25.0",
+    
+    # Logging
+    "loguru>=0.7.0",
+    
+    # Telegram
+    "python-telegram-bot>=21.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+    "ruff>=0.1.0",
+]
+
+
+[project.scripts]
+nestorbot = "nestorbot.cli.command:app"
+
+[project.urls]
+Homepage = "https://github.com/stalwarthuang/nestorbot"
+Repository = "https://github.com/stalwarthuang/nestorbot"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["nestorbot"]
+
+[tool.hatch.build.targets.wheel.sources]
+"nestorbot" = "nestorbot"
+
+# Include non-Python files
+[tool.hatch.build]
+include = [
+    "nestorbot/**/*.py",
+    "nestorbot/skills/**/*.md",
+    "nestorbot/skills/**/*.sh",
+]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "nestorbot/",
+    "README.md",
+    "LICENSE",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]
+ignore = ["E501"]  # Line too long
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
