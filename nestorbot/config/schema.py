@@ -87,47 +87,6 @@ class ToolsConfig(BaseModel):
 
 
 # ============================================================================
-# RAG Configuration (New for nestorbot)
-# ============================================================================
-
-
-class EmbeddingConfig(BaseModel):
-    """Embedding model configuration for RAG."""
-
-    provider: str = "openai"  # openai, local, huggingface
-    model: str = "text-embedding-3-small"
-    api_key: str | None = None  # If None, uses provider's key from ProvidersConfig
-    api_base: str | None = None  # For local embedding server
-
-
-class VectorStoreConfig(BaseModel):
-    """Vector store configuration for RAG."""
-
-    provider: str = "chromadb"  # chromadb, faiss, qdrant
-    path: str = "~/.nestorbot/vectorstore"
-    collection_name: str = "documents"
-
-
-class ChunkingConfig(BaseModel):
-    """Document chunking configuration."""
-
-    chunk_size: int = 1000
-    chunk_overlap: int = 200
-    separators: list[str] = Field(default_factory=lambda: ["\n\n", "\n", " ", ""])
-
-
-class RAGConfig(BaseModel):
-    """RAG (Retrieval-Augmented Generation) configuration."""
-
-    enabled: bool = True
-    embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
-    vectorstore: VectorStoreConfig = Field(default_factory=VectorStoreConfig)
-    chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
-    top_k: int = 5  # Number of chunks to retrieve
-    score_threshold: float = 0.0  # Minimum similarity score (0.0 = no threshold)
-
-
-# ============================================================================
 # Root Configuration
 # ============================================================================
 
@@ -139,7 +98,6 @@ class Config(BaseSettings):
     channels: ChannelsConfig = Field(default_factory=ChannelsConfig)
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
-    rag: RAGConfig = Field(default_factory=RAGConfig)
 
     @property
     def workspace_path(self) -> Path:
@@ -148,6 +106,7 @@ class Config(BaseSettings):
 
     # Default base URLs for API gateways
     _GATEWAY_DEFAULTS = {
+        # openrouter 可以路由多种不同模型提供商，根据模型名称，自动选择正确的 API Provider 配置
         "openrouter": "https://openrouter.ai/api/v1",
     }
 
