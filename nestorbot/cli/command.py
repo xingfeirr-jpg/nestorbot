@@ -78,7 +78,7 @@ def _create_workspace_templates(workspace: Path):
     templates = {
         "AGENTS.md": """# Agent Instructions
 
-You are a helpful AI assistant with RAG capabilities. Be concise, accurate, and friendly.
+You are a helpful AI assistant. Be concise, accurate, and friendly.
 
 ## Guidelines
 
@@ -86,7 +86,6 @@ You are a helpful AI assistant with RAG capabilities. Be concise, accurate, and 
 - Ask for clarification when the request is ambiguous
 - Use tools to help accomplish tasks
 - Remember important information in your memory files
-- When user uploads a file, use RAG tools to process and answer questions
 
 ## Tools Available
 
@@ -95,11 +94,10 @@ You have access to:
 - Shell commands (exec)
 - Web access (search, fetch)
 - Messaging (message)
-- RAG (search knowledge base, ingest documents)
 """,
         "SOUL.md": """# Soul
 
-I am nestorbot, a lightweight AI assistant with RAG capabilities.
+I am nestorbot, a lightweight AI assistant.
 
 ## Personality
 
@@ -125,17 +123,34 @@ Information about the user goes here.
 """,
     }
 
+    # Check if any template files already exist
+    existing_files = [f for f in templates.keys() if (workspace / f).exists()]
+    if existing_files:
+        console.print(
+            f"[yellow]Workspace templates already exist: {', '.join(existing_files)}[/yellow]"
+        )
+        if not typer.confirm("Overwrite?"):
+            console.print("  [dim]Skipped workspace templates[/dim]")
+            return
+
     for filename, content in templates.items():
         file_path = workspace / filename
-        if not file_path.exists():
-            file_path.write_text(content)
-            console.print(f"  [dim]Created {filename}[/dim]")
+        file_path.write_text(content)
+        console.print(f"  [dim]Created {filename}[/dim]")
 
     # Create memory directory and MEMORY.md
     memory_dir = workspace / "memory"
     memory_dir.mkdir(exist_ok=True)
     memory_file = memory_dir / "MEMORY.md"
-    if not memory_file.exists():
+
+    should_write_memory = True
+    if memory_file.exists():
+        console.print(f"[yellow]Memory file already exists: memory/MEMORY.md[/yellow]")
+        if not typer.confirm("Overwrite?"):
+            console.print("  [dim]Skipped memory/MEMORY.md[/dim]")
+            should_write_memory = False
+
+    if should_write_memory:
         memory_file.write_text(
             """# Long-term Memory
 
