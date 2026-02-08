@@ -94,6 +94,95 @@ class AgentLoop:
         # if self.cron_service:
         #     self.tools.register(CronTool(self.cron_service))
 
+    def _truncate_messages_preview(
+        self, messages: list[dict], max_len: int = 200
+    ) -> str:
+        """Generate a truncated preview of messages for logging."""
+        # Only show the last user message for brevity
+        for msg in reversed(messages):
+            if msg.get("role") == "user":
+                content = msg.get("content", "")
+                if isinstance(content, list):
+                    # Handle multimodal content
+                    text_parts = [
+                        p.get("text", "") for p in content if p.get("type") == "text"
+                    ]
+                    content = " ".join(text_parts)
+                if len(content) > max_len:
+                    return content[:max_len] + "..."
+                return content
+        return f"[{len(messages)} messages]"
+
+    def _save_iteration_debug(
+        self,
+        debug_dir: Path,
+        iteration: int,
+        messages: list[dict],
+        response: Any,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> None:
+        """Save full input/output of an iteration to a debug file."""
+        try:
+            file_path = debug_dir / f"round{iteration}.txt"
+
+            with open(file_path, "w", encoding="utf-8") as f:
+                f.write(f"{'='*60}\n")
+                f.write(f"ROUND {iteration}\n")
+                f.write(
+                    f"Tokens: prompt={prompt_tokens}, completion={completion_tokens}, total={prompt_tokens + completion_tokens}\n"
+                )
+                f.write(f"{'='*60}\n\n")
+
+                # Write input messages
+                f.write("--- INPUT MESSAGES ---\n\n")
+                for i, msg in enumerate(messages):
+                    role = msg.get("role", "unknown")
+                    f.write(f"[{i}] Role: {role}\n")
+
+                    content = msg.get("content")
+                    if content:
+                        if isinstance(content, list):
+                            # Multimodal content
+                            for part in content:
+                                if part.get("type") == "text":
+                                    f.write(f"Content (text): {part.get('text', '')}\n")
+                                else:
+                                    f.write(
+                                        f"Content ({part.get('type')}): [binary data]\n"
+                                    )
+                        else:
+                            f.write(f"Content: {content}\n")
+
+                    # Tool calls in message
+                    if msg.get("tool_calls"):
+                        f.write(
+                            f"Tool Calls: {json.dumps(msg['tool_calls'], ensure_ascii=False, indent=2)}\n"
+                        )
+
+                    # Tool result
+                    if msg.get("tool_call_id"):
+                        f.write(f"Tool Call ID: {msg['tool_call_id']}\n")
+                        f.write(f"Tool Name: {msg.get('name', 'unknown')}\n")
+
+                    f.write("\n")
+
+                # Write output
+                f.write("--- OUTPUT ---\n\n")
+                f.write(f"Content: {response.content or '(none)'}\n\n")
+
+                if response.has_tool_calls:
+                    f.write("Tool Calls:\n")
+                    for tc in response.tool_calls:
+                        f.write(
+                            f"  - {tc.name}({json.dumps(tc.arguments, ensure_ascii=False)})\n"
+                        )
+
+                f.write(f"\nFinish Reason: {response.finish_reason}\n")
+
+        except Exception as e:
+            logger.warning(f"Failed to save debug file: {e}")
+
     async def run(self) -> None:
         """Run the agent loop, processing messages from the bus."""
         self._running = True
@@ -173,14 +262,60 @@ class AgentLoop:
         # Agent loop
         iteration = 0
         final_content = None
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
+
+        # Create debug directory for this session
+        from datetime import datetime
+
+        session_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        debug_dir = self.workspace / "debug" / session_ts
+        debug_dir.mkdir(parents=True, exist_ok=True)
+        logger.debug(f"Debug logs will be saved to: {debug_dir}")
 
         while iteration < self.max_iterations:
             iteration += 1
+
+            # Log input (truncated)
+            input_preview = self._truncate_messages_preview(messages)
+            logger.debug(f"[LLM #{iteration}] Input: {input_preview}")
 
             # Call LLM
             response = await self.provider.chat(
                 messages=messages, tools=self.tools.get_definitions(), model=self.model
             )
+
+            # Log token usage
+            usage = response.usage
+            prompt_tokens = usage.get("prompt_tokens", 0)
+            completion_tokens = usage.get("completion_tokens", 0)
+            total_prompt_tokens += prompt_tokens
+            total_completion_tokens += completion_tokens
+
+            # Save full input/output to debug file
+            self._save_iteration_debug(
+                debug_dir,
+                iteration,
+                messages,
+                response,
+                prompt_tokens,
+                completion_tokens,
+            )
+
+            # Log output (truncated)
+            output_preview = (response.content or "")[:150]
+            if len(response.content or "") > 150:
+                output_preview += "..."
+            tool_info = (
+                f", tools: {len(response.tool_calls)}"
+                if response.has_tool_calls
+                else ""
+            )
+            logger.info(
+                f"[LLM #Round{iteration}] tokens: {prompt_tokens}+{completion_tokens}={prompt_tokens + completion_tokens}{tool_info}"
+            )
+            if output_preview:
+                logger.debug(f"[LLM #Round{iteration}] Output: {output_preview}")
 
             # Handle tool calls
             if response.has_tool_calls:
@@ -216,6 +351,12 @@ class AgentLoop:
                 # No tool calls, we're done
                 final_content = response.content
                 break
+
+        # Log total token usage for this message
+        logger.info(
+            f"[Session] Total tokens: prompt={total_prompt_tokens}, completion={total_completion_tokens}, "
+            f"sum={total_prompt_tokens + total_completion_tokens}, iterations={iteration}"
+        )
 
         if final_content is None:
             final_content = "I've completed processing but have no response to give."

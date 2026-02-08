@@ -9,7 +9,6 @@ from typing import Any
 from nestorbot.agent.memory import MemoryStore
 from nestorbot.agent.skills import SkillsLoader
 
-
 class ContextBuilder:
     """
     Builds the context (system prompt + messages) for the agent.
@@ -86,9 +85,6 @@ Skills with available="false" need dependencies installed first - you can try in
 You are nestorbot, a helpful AI assistant. You have access to tools that allow you to:
 - Read, write, and edit files
 - Execute shell commands
-- Search the web and fetch web pages
-- Send messages to users on chat channels
-- Spawn subagents for complex background tasks
 
 ## Current Time
 {now}
