@@ -69,3 +69,37 @@ Chat to your nestorbot through Telegram anytime
 |---------|-------|
 | **Telegram** | Token |
 
+<details>
+<summary><b style="color: green">Telegram</b></summary>
+
+#### 1. Create a new bot and get your id
+- Open Telegram and search `@BotFather`
+
+  <img src="assets/botfather.png" alt="Telegram @BotFather" width="500">
+- Send `/newbot` to create a new bot for your nestorbot, then follow prompts
+- Then BotFather will send the token, copy the token
+- Get your user ID from `@userinfobot` on Telegram.
+
+  <img src="assets/userinfobot.png" alt="Telegram @userinfobot" width="500">
+
+#### 2. Configure
+
+```json
+{
+  "channels": {
+    "telegram": {
+      "enabled": true,
+      "token": "YOUR_BOT_TOKEN",
+      "allowFrom": ["YOUR_USER_ID"]
+    }
+  }
+}
+```
+
+**3. Run**
+
+```bash
+nanobot gateway
+```
+
+</details>
