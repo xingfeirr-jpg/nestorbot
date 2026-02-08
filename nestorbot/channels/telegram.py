@@ -260,23 +260,23 @@ class TelegramChannel(BaseChannel):
 
                 media_paths.append(str(file_path))
 
-                # Handle voice transcription
-                if media_type == "voice" or media_type == "audio":
-                    from nestorbot.providers.transcription import (
-                        GroqTranscriptionProvider,
-                    )
+                # Handle voice transcription (TODO: 实现语音转录功能)
+                # if media_type == "voice" or media_type == "audio":
+                #     from nestorbot.providers.transcription import (
+                #         GroqTranscriptionProvider,
+                #     )
+                #     transcriber = GroqTranscriptionProvider(api_key=self.groq_api_key)
+                #     transcription = await transcriber.transcribe(file_path)
+                #     if transcription:
+                #         logger.info(f"Transcribed {media_type}: {transcription[:50]}...")
+                #         content_parts.append(f"[transcription: {transcription}]")
+                #     else:
+                #         content_parts.append(f"[{media_type}: {file_path}]")
+                # else:
+                #     content_parts.append(f"[{media_type}: {file_path}]")
 
-                    transcriber = GroqTranscriptionProvider(api_key=self.groq_api_key)
-                    transcription = await transcriber.transcribe(file_path)
-                    if transcription:
-                        logger.info(
-                            f"Transcribed {media_type}: {transcription[:50]}..."
-                        )
-                        content_parts.append(f"[transcription: {transcription}]")
-                    else:
-                        content_parts.append(f"[{media_type}: {file_path}]")
-                else:
-                    content_parts.append(f"[{media_type}: {file_path}]")
+                # 暂时只记录媒体文件路径
+                content_parts.append(f"[{media_type}: {file_path}]")
 
                 logger.debug(f"Downloaded {media_type} to {file_path}")
             except Exception as e:
