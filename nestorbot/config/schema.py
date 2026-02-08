@@ -24,7 +24,7 @@ class AgentDefaults(BaseModel):
     """Default agent configuration."""
 
     workspace: str = "~/.nestorbot/workspace"
-    model: str = "anthropic/claude-sonnet-4-20250514"
+    model: str = "gemini/gemini-3-flash-preview"
     max_tokens: int = 8192
     temperature: float = 0.7
     max_tool_iterations: int = 20
