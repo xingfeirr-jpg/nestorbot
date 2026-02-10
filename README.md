@@ -6,7 +6,7 @@
   <h1>nestorbot: Personal AI Assistant</h1>
 </div>
 
-🐧 nestorbot is an personal AI Agent assistant inspired by nanobot.
+🐧 nestorbot is an personal AI Agent assistant inspired by nanobot(https://github.com/HKUDS/nanobot).
 
 ## Key Features of nestorbot
 
@@ -14,7 +14,7 @@
 ## Architecture
 <img src="assets/agent_arch.png" alt="nestorbot architecture">
 
-## Structure
+## Projcet Structure
 ```
 nestorbot/
 ├── nestorbot/                  # Main package
@@ -103,3 +103,11 @@ nanobot gateway
 ```
 
 </details>
+
+## License
+
+This project is licensed under the MIT License.
+
+## Acknowledgements
+
+This project is based on nanobot (MIT License). Original copyright © 2025 nanobot contributors.
