@@ -18,3 +18,4 @@ poetry.lock
 .pytest_cache/
 test/
 .DS_Store
+backup/
