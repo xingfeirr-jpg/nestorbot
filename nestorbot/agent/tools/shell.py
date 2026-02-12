@@ -31,27 +31,22 @@ class ExecTool(Tool):
             r">\s*/dev/sd",  # write to disk
             r"\b(shutdown|reboot|poweroff)\b",  # system power
             r":\(\)\s*\{.*\};\s*:",  # fork bomb
-
-            r"\bosascript\b",                 # [极高危] AppleScript/JXA 自动化
-            r"\bsecurity\b.*(find|dump|export)", # 尝试访问钥匙串
-            r"\btccutil\b",                   # 隐私权限修改
-            r"\bdefaults\s+write\b",          # 修改系统隐藏配置
-            r"\bdscl\b",                      # 用户/目录服务修改
-            r"\blaunchctl\b",                 # 系统服务/自启动管理
-
-            r"\b(curl|wget)\b",               # 视情况而定：如果你的 Agent 不需要下载就禁掉
-            r"\b(nc|netcat|ncat|socat)\b",    # 网络工具
-            r"\bssh\b",                       # SSH
-            r"/dev/tcp/",                     # Bash Socket
-
-            r"\bsudo\b",                      # 提权
-            r"\bsu\s+",                       # 切换用户
+            r"\bosascript\b",  # [极高危] AppleScript/JXA 自动化
+            r"\bsecurity\b.*(find|dump|export)",  # 尝试访问钥匙串
+            r"\btccutil\b",  # 隐私权限修改
+            r"\bdefaults\s+write\b",  # 修改系统隐藏配置
+            r"\bdscl\b",  # 用户/目录服务修改
+            r"\blaunchctl\b",  # 系统服务/自启动管理
+            r"\b(nc|netcat|ncat|socat)\b",  # 网络工具
+            r"\bssh\b",  # SSH
+            r"/dev/tcp/",  # Bash Socket
+            r"\bsudo\b",  # 提权
+            r"\bsu\s+",  # 切换用户
             r"\bchmod\s+[\+\-][rxw]{0,3}\s",  # 修改权限 (特别是 +x)
-            r"\bchown\b",                     # 修改所有者
-
-            r"\|\s*bash",                     # 管道给 bash 执行 (curl | bash)
-            r"\|\s*sh",                       # 管道给 sh 执行
-            r"\bbase64\b",                    # 编码混淆
+            r"\bchown\b",  # 修改所有者
+            r"\|\s*bash",  # 管道给 bash 执行 (curl | bash)
+            r"\|\s*sh",  # 管道给 sh 执行
+            r"\bbase64\b",  # 编码混淆
         ]
         self.allow_patterns = allow_patterns or []
         self.restrict_to_workspace = restrict_to_workspace

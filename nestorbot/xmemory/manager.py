@@ -225,7 +225,7 @@ class xMemoryManager:
         )
 
         response = await self.llm.chat_small_model(
-            [{"role": "user", "content": prompt}], temperature=0.3
+            [{"role": "user", "content": prompt}], temperature=0.1
         )
 
         content = response.content.strip()
@@ -245,24 +245,49 @@ class xMemoryManager:
         """Stage 3: Extracts facts from episode narrative."""
         prompt = self.prompts["semantic"].replace("{episodes}", episode_content)
 
-        response = await self.llm.chat_small_model(
-            [{"role": "user", "content": prompt}], temperature=0.3
-        )
-        content = response.content or ""
+        try:
+            response = await self.llm.chat_small_model(
+                [{"role": "user", "content": prompt}], temperature=0.1
+            )
+            response_text = response.content or ""
 
-        # Parse bullets
-        lines = [
-            line.strip().lstrip("-*• ")
-            for line in content.split("\n")
-            if line.strip() and not line.strip().startswith("Here are")
-        ]
-        return [l for l in lines if l]
+            cleaned_text = (
+                response_text.replace("```json", "").replace("```", "").strip()
+            )
+
+            if not cleaned_text:
+                return []
+
+            semantics = json.loads(cleaned_text)
+
+            if isinstance(semantics, dict):
+                semantics = [semantics]
+            elif not isinstance(semantics, list):
+                print(f"Warning: LLM returned unexpected type: {type(semantics)}")
+                return []
+
+            fact_list = [
+                item.get("fact_content", "").strip()
+                for item in semantics
+                if isinstance(item, dict) and item.get("fact_content")
+            ]
+
+            print(f"Extracted {len(fact_list)} semantics")
+
+            return fact_list
+
+        except json.JSONDecodeError as e:
+            print(f"JSON Parsing Failed: {e}\nRaw Text: {response_text}")
+            return []
+        except Exception as e:
+            print(f"Unexpected error in _extract_semantics: {e}")
+            return []
 
     async def _generate_theme_title(self, semantics_text: str) -> str:
         """Helper to name a new theme."""
         prompt = self.prompts["theme"].replace("{factual_statements}", semantics_text)
         response = await self.llm.chat_small_model(
-            [{"role": "user", "content": prompt}], temperature=0.5
+            [{"role": "user", "content": prompt}], temperature=0.3
         )
         return response.content.strip().strip('"')
 

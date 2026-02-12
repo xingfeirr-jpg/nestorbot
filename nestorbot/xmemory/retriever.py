@@ -187,7 +187,7 @@ class xMemoryRetriever:
             return response.data[0]["embedding"]
         except Exception:
             # Fallback mock for testing if no key
-            return np.random.rand(1536).tolist()
+            return np.random.rand(1024).tolist()
 
     def _cosine_similarity(self, v1: List[float], v2: List[float]) -> float:
         a = np.array(v1)

@@ -1,6 +1,7 @@
 """CLI commands for nestorbot - Simplified version for Telegram + Agent."""
 
 import asyncio
+import os
 from pathlib import Path
 
 import typer
