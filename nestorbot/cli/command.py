@@ -480,5 +480,6 @@ def status():
         if tg.token:
             console.print(f"  Token: {tg.token[:3]}...")
 
+
 if __name__ == "__main__":
     app()
