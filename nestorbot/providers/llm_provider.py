@@ -225,19 +225,35 @@ class LiteLLMProvider(LLMProvider):
         self,
         messages: list[dict[str, Any]],
         temperature: float = 0.7,
+        max_tokens: int = 4096,
     ) -> LLMResponse:
         """
         Specialized chat method for lightweight tasks (Boundary Detection, Episode Gen).
-        Uses the configured small_model (e.g. Qwen via SiliconFlow).
+        Uses the configured small_model with the secondary provider (api_key_1 / api_base_1).
+
+        This is intentionally independent from self.chat() to avoid parameter conflicts,
+        since chat() is designed for the agent loop (with tools, provider auto-detection, etc.).
         """
-        return await self.chat(
-            messages=messages,
-            model=self.small_model,
-            api_base=self.api_base_1,
-            api_key=self.api_key_1,
-            temperature=temperature,
-            max_tokens=4096,
-        )
+        kwargs: dict[str, Any] = {
+            "model": self.small_model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }
+
+        if self.api_base_1:
+            kwargs["api_base"] = self.api_base_1
+        if self.api_key_1:
+            kwargs["api_key"] = self.api_key_1
+
+        try:
+            response = await acompletion(**kwargs)
+            return self._parse_response(response)
+        except Exception as e:
+            return LLMResponse(
+                content=f"Error calling small model: {str(e)}",
+                finish_reason="error",
+            )
 
     def get_default_model(self) -> str:
         """Get the default model."""
