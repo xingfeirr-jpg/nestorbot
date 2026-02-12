@@ -1,39 +1,67 @@
 You are an AI memory system. Extract HIGH-VALUE, PERSISTENT semantic memories from the following episodes.
-CRITICAL: Focus on extracting LONG-TERM VALUABLE KNOWLEDGE, not temporary conversation details.
+CRITICAL: Focus on extracting LONG-TERM VALUABLE KNOWLEDGE, not temporary conversation details.**(Quality over quantity - extract only knowledge that truly helps understand the user long-term)**
 
-Episodes to analyze: {episodes}
+# Input Data
+**Episodes**: {episodes}
+*(Note: Use the provided timestamps in the episodes to resolve relative time references like "yesterday" or "next year".)*
 
-## HIGH-VALUE Knowledge Criteria
-Extract ONLY knowledge that passes these tests:
-- **Persistence Test**: Will this still be true in 6 months?
-- **Specificity Test**: Does it contain concrete, searchable information?
-- **Utility Test**: Can this help predict future user needs?
-- **Independence Test**: Can be understood without conversation context?
+# Extraction Criteria (The "Filter")
+Strictly follow these rules to decide what to keep:
+1.  **Persistence**: Only extract facts that will remain true for at least 6 months. (e.g., "User is a Python dev" ✅, "User is hungry" ❌).
+2.  **Independence**: The extracted fact must be self-contained. Replace pronouns ("I", "it", "he") with specific names ("The user", "The project", "Sarah").
+3.  **Atomicity**: Break complex information into separate, single-fact statements.
+4.  **Objectivity**: Ignore polite phrases ("Thank you"), temporary emotions, or meta-comments.
 
-## HIGH-VALUE Categories (FOCUS ON THESE):
-1. **Identity & Professional** - Names, titles, companies, roles - Education, qualifications, skills
-2. **Persistent Preferences** - Favorite books, movies, music, tools - Technology preferences with reasons - Long-term likes and dislikes
-3. **Technical Knowledge** - Technologies used (with versions) - Architectures, methodologies - Technical decisions and rationales
-4. **Relationships** - Names of family, colleagues, friends - Team structure, reporting lines - Professional networks
-5. **Goals & Plans** - Career objectives - Learning goals - Project plans
-6. **Patterns & Habits** - Regular activities - Workflows, schedules - Recurring challenges
+# Output Format (Strict JSON)
+You must return **ONLY** a valid JSON list. Do not include markdown formatting (like ```json), explanations, or conversational filler.
 
-## Examples:
-HIGH-VALUE (Extract these): 
-- ”Caroline’s favorite book is ’Becoming Nicole’ by Amy Ellis Nutt” 
-- ”The user works at ByteDance as a senior ML engineer” 
-- ”The user prefers PyTorch over TensorFlow for debugging” 
-- ”The user’s team lead is named Sarah” 
-- ”The user is learning Rust for systems programming” 
-- ”The user has been practicing yoga since March 2021” 
-- ”The user joined Amazon in August 2020 as a data scientist” 
-- ”The user plans to relocate to Seattle in January 2025”
+## JSON Schema
+[
+  {
+    "fact_content": "String. A concise, third-person declarative sentence. (e.g., 'The user works at Google'.)",
+    "category": "String. Must be one of: [Identity, Preferences, Technical, Relationships, Goals, Habits]",
+    "keywords": ["String", "List of 2-3 key entities for vector indexing. (e.g., ['Google', 'Career'])"]
+  }
+]
 
-LOW-VALUE (Skip these): 
-- ”The user thanked the assistant” 
-- ”The user was confused about X” 
-- ”The user appreciated the help” 
-- ”The conversation was productive” 
-- Any temporary emotions or reactions
+# Few-Shot Examples
 
-Quality over quantity - extract only knowledge that truly helps understand the user long-term.
+## Example 1 (Technical Preference)
+**Input**: "I really hate using Jenkins for CI/CD, it feels so outdated. I've moved all my personal projects to GitHub Actions."
+**Output**:
+[
+  {
+    "fact_content": "The user dislikes using Jenkins for CI/CD because it feels outdated.",
+    "category": "Preferences",
+    "keywords": ["Jenkins", "CI/CD", "Dislike"]
+  },
+  {
+    "fact_content": "The user uses GitHub Actions for personal projects.",
+    "category": "Technical",
+    "keywords": ["GitHub Actions", "CI/CD", "Personal Projects"]
+  }
+]
+
+## Example 2 (Personal Info & Noise)
+**Input**: "By the way, my daughter Alice starts kindergarten next September. Thanks for the help today!"
+**Output**:
+[
+  {
+    "fact_content": "The user has a daughter named Alice.",
+    "category": "Relationships",
+    "keywords": ["Daughter", "Alice"]
+  },
+  {
+    "fact_content": "Alice plans to start kindergarten in September [Year calculated from timestamp].",
+    "category": "Goals",
+    "keywords": ["Alice", "Kindergarten", "Education"]
+  }
+]
+
+## Example 3 (Low Value)
+**Input**: "Can you help me fix this bug? It's driving me crazy."
+**Output**:
+[]
+
+# Execution
+Extract the high-value facts from the provided episodes now.
