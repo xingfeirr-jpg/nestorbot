@@ -20,12 +20,20 @@ class LiteLLMProvider(LLMProvider):
     def __init__(
         self,
         api_key: str | None = None,
+        api_key_1: str | None = None,
         api_base: str | None = None,
+        api_base_1: str | None = None,
         default_model: str = "gemini/gemini-3-flash-preview",
+        small_model: str = "zai-org/GLM-4.5-Air",  # Default SiliconFlow model
+        embedding_model: str = "Qwen/Qwen3-Embedding-0.6B",  # Default SiliconFlow embedding
         extra_headers: dict[str, str] | None = None,
     ):
         super().__init__(api_key, api_base)
+        self.api_key_1 = api_key_1
+        self.api_base_1 = api_base_1
         self.default_model = default_model
+        self.small_model = small_model
+        self.embedding_model = embedding_model
         self.extra_headers = extra_headers or {}
 
         # Detect OpenRouter by api_key prefix or explicit api_base
@@ -52,36 +60,32 @@ class LiteLLMProvider(LLMProvider):
             elif self.is_vllm:
                 # vLLM/custom endpoint - uses OpenAI-compatible API
                 os.environ["HOSTED_VLLM_API_KEY"] = api_key
-            elif "deepseek" in default_model:
-                os.environ.setdefault("DEEPSEEK_API_KEY", api_key)
-            elif "anthropic" in default_model:
-                os.environ.setdefault("ANTHROPIC_API_KEY", api_key)
-            elif "openai" in default_model or "gpt" in default_model:
-                os.environ.setdefault("OPENAI_API_KEY", api_key)
-            elif "gemini" in default_model.lower():
-                os.environ.setdefault("GEMINI_API_KEY", api_key)
-            elif (
-                "zhipu" in default_model
-                or "glm" in default_model
-                or "zai" in default_model
-            ):
-                os.environ.setdefault("ZAI_API_KEY", api_key)
-                os.environ.setdefault("ZHIPUAI_API_KEY", api_key)
-            elif "dashscope" in default_model or "qwen" in default_model.lower():
-                os.environ.setdefault("DASHSCOPE_API_KEY", api_key)
-            elif "groq" in default_model:
-                os.environ.setdefault("GROQ_API_KEY", api_key)
-            elif "moonshot" in default_model or "kimi" in default_model:
-                os.environ.setdefault("MOONSHOT_API_KEY", api_key)
-                os.environ.setdefault(
-                    "MOONSHOT_API_BASE", api_base or "https://api.moonshot.cn/v1"
-                )
+            # Other provider specific env vars should be set by the caller (CLI)
+            # based on the full config, not just the default provider's key.
 
         if api_base:
             litellm.api_base = api_base
 
         # Disable LiteLLM logging noise
         litellm.suppress_debug_info = True
+
+    async def get_embedding(self, text: str) -> list[float]:
+        """
+        Generate embedding for text using the configured embedding model.
+        """
+        text = text.replace("\n", " ")
+        try:
+            response = await litellm.aembedding(
+                api_base=self.api_base_1,
+                api_key=self.api_key_1,
+                model=self.embedding_model,
+                input=[text],
+            )
+            return response.data[0]["embedding"]
+        except Exception as e:
+            # Fallback/Error logging
+            print(f"Embedding failed: {e}")
+            raise
 
     async def chat(
         self,
@@ -127,12 +131,21 @@ class LiteLLMProvider(LLMProvider):
                 break
 
         # Gateway/endpoint-specific prefixes (detected by api_base/api_key, not model name)
-        if self.is_openrouter and not model.startswith("openrouter/"):
-            model = f"openrouter/{model}"
-        elif self.is_aihubmix:
-            model = f"openai/{model.split('/')[-1]}"
-        elif self.is_vllm:
-            model = f"hosted_vllm/{model}"
+        # Only apply these if we are strictly using the 'default' provider loop
+        # which might be OpenRouter or custom endpoint.
+        # If we are routing to 'gemini/...' explicitly, we skip this.
+
+        is_generic_provider = not any(
+            model.startswith(p) for p in ["gemini/", "anthropic/", "deepseek/", "zai/"]
+        )
+
+        if is_generic_provider:
+            if self.is_openrouter and not model.startswith("openrouter/"):
+                model = f"openrouter/{model}"
+            elif self.is_aihubmix:
+                model = f"openai/{model.split('/')[-1]}"
+            elif self.is_vllm and not model.startswith("hosted_vllm/"):
+                model = f"hosted_vllm/{model}"
 
         # kimi-k2.5 only supports temperature=1.0
         if "kimi-k2.5" in model.lower():
@@ -145,11 +158,11 @@ class LiteLLMProvider(LLMProvider):
             "temperature": temperature,
         }
 
-        # Pass api_base directly for custom endpoints (vLLM, etc.)
-        if self.api_base:
+        # Handle API Base/Header injection relative to specific providers if needed
+        # But mostly we rely on Env Vars now.
+        if self.api_base and is_generic_provider:
             kwargs["api_base"] = self.api_base
 
-        # Pass extra headers (e.g. APP-Code for AiHubMix)
         if self.extra_headers:
             kwargs["extra_headers"] = self.extra_headers
 
@@ -206,6 +219,24 @@ class LiteLLMProvider(LLMProvider):
             tool_calls=tool_calls,
             finish_reason=choice.finish_reason or "stop",
             usage=usage,
+        )
+
+    async def chat_small_model(
+        self,
+        messages: list[dict[str, Any]],
+        temperature: float = 0.7,
+    ) -> LLMResponse:
+        """
+        Specialized chat method for lightweight tasks (Boundary Detection, Episode Gen).
+        Uses the configured small_model (e.g. Qwen via SiliconFlow).
+        """
+        return await self.chat(
+            messages=messages,
+            model=self.small_model,
+            api_base=self.api_base_1,
+            api_key=self.api_key_1,
+            temperature=temperature,
+            max_tokens=4096,
         )
 
     def get_default_model(self) -> str:

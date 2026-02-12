@@ -25,16 +25,18 @@ class Session:
     updated_at: datetime = field(default_factory=datetime.now)
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def add_message(self, role: str, content: str, **kwargs: Any) -> None:
+    def add_message(self, role: str, content: str, **kwargs: Any) -> str:
         """Add a message to the session."""
+        time = datetime.now().isoformat()
         msg = {
             "role": role,
             "content": content,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": time,
             **kwargs,
         }
         self.messages.append(msg)
         self.updated_at = datetime.now()
+        return time
 
     def get_history(self, max_messages: int = 50) -> list[dict[str, Any]]:
         """

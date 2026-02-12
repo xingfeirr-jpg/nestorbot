@@ -19,6 +19,9 @@ from nestorbot.agent.tools.fs_tools import (
     ListDirTool,
 )
 from nestorbot.session.manager import SessionManager
+from nestorbot.xmemory.graph_store import GraphStore
+from nestorbot.xmemory.manager import xMemoryManager
+from nestorbot.xmemory.retriever import xMemoryRetriever
 
 
 class AgentLoop:
@@ -56,6 +59,18 @@ class AgentLoop:
         self.context = ContextBuilder(workspace)
         self.sessions = SessionManager(workspace)
         self.tools = ToolRegistry()
+
+        # xMemory initialization
+        try:
+            self.xmem_store = GraphStore()  # Uses default config
+            self.xmem_store.initialize_schema()
+            self.xmem_manager = xMemoryManager(self.xmem_store, self.provider)
+            self.xmem_retriever = xMemoryRetriever(self.xmem_store, self.provider)
+        except Exception as e:
+            logger.error(f"Failed to initialize xMemory: {e}")
+            self.xmem_store = None
+            self.xmem_manager = None
+            self.xmem_retriever = None
 
         self._running = False
         self._register_default_tools()
@@ -250,6 +265,14 @@ class AgentLoop:
         # if isinstance(cron_tool, CronTool):
         #     cron_tool.set_context(msg.channel, msg.chat_id)
 
+        # xMemory Retrieval
+        memory_context = ""
+        if self.xmem_retriever:
+            try:
+                memory_context = await self.xmem_retriever.retrieve(msg.content)
+            except Exception as e:
+                logger.error(f"xMemory retrieval failed: {e}")
+
         # Build initial messages (use get_history for LLM-formatted messages)
         messages = self.context.build_messages(
             history=session.get_history(),
@@ -257,6 +280,7 @@ class AgentLoop:
             media=msg.media if msg.media else None,
             channel=msg.channel,
             chat_id=msg.chat_id,
+            memory_context=memory_context,
         )
 
         # Agent loop
@@ -369,8 +393,25 @@ class AgentLoop:
 
         # Save to session
         session.add_message("user", msg.content)
-        session.add_message("assistant", final_content)
+        time = session.add_message("assistant", final_content)
         self.sessions.save(session)
+
+        # xMemory Addition (Background Task)
+        if self.xmem_manager and final_content:
+            try:
+                # Capture interaction
+                latest_interaction = [
+                    {
+                        "role": "user",
+                        "content": msg.content,
+                        "timestamp": time,
+                    },
+                    {"role": "assistant", "content": final_content, "timestamp": time},
+                ]
+                # Fire and forget
+                asyncio.create_task(self.xmem_manager.add_memory(latest_interaction))
+            except Exception as e:
+                logger.error(f"xMemory addition failed: {e}")
 
         return OutBoundMessage(
             channel=msg.channel, chat_id=msg.chat_id, content=final_content
@@ -381,12 +422,12 @@ class AgentLoop:
     # ) -> OutBoundMessage | None:
     #     """
     #     Process a system message (e.g., subagent announce).
-
+    #
     #     The chat_id field contains "original_channel:original_chat_id" to route
     #     the response back to the correct destination.
     #     """
     #     logger.info(f"Processing system message from {msg.sender_id}")
-
+    #
     #     # Parse origin from chat_id (format: "channel:chat_id")
     #     if ":" in msg.chat_id:
     #         parts = msg.chat_id.split(":", 1)
@@ -396,24 +437,24 @@ class AgentLoop:
     #         # Fallback
     #         origin_channel = "cli"
     #         origin_chat_id = msg.chat_id
-
+    #
     #     # Use the origin session for context
     #     session_key = f"{origin_channel}:{origin_chat_id}"
     #     session = self.sessions.get_or_create(session_key)
-
+    #
     #     # Update tool contexts
     #     message_tool = self.tools.get("message")
     #     if isinstance(message_tool, MessageTool):
     #         message_tool.set_context(origin_channel, origin_chat_id)
-
+    #
     #     spawn_tool = self.tools.get("spawn")
     #     if isinstance(spawn_tool, SpawnTool):
     #         spawn_tool.set_context(origin_channel, origin_chat_id)
-
+    #
     #     cron_tool = self.tools.get("cron")
     #     if isinstance(cron_tool, CronTool):
     #         cron_tool.set_context(origin_channel, origin_chat_id)
-
+    #
     #     # Build messages with the announce content
     #     messages = self.context.build_messages(
     #         history=session.get_history(),
@@ -421,18 +462,18 @@ class AgentLoop:
     #         channel=origin_channel,
     #         chat_id=origin_chat_id,
     #     )
-
+    #
     #     # Agent loop (limited for announce handling)
     #     iteration = 0
     #     final_content = None
-
+    #
     #     while iteration < self.max_iterations:
     #         iteration += 1
-
+    #
     #         response = await self.provider.chat(
     #             messages=messages, tools=self.tools.get_definitions(), model=self.model
     #         )
-
+    #
     #         if response.has_tool_calls:
     #             tool_call_dicts = [
     #                 {
@@ -448,7 +489,7 @@ class AgentLoop:
     #             messages = self.context.add_assistant_message(
     #                 messages, response.content, tool_call_dicts
     #             )
-
+    #
     #             for tool_call in response.tool_calls:
     #                 args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
     #                 logger.info(f"Tool call: {tool_call.name}({args_str[:200]})")
@@ -461,41 +502,43 @@ class AgentLoop:
     #         else:
     #             final_content = response.content
     #             break
-
+    #
     #     if final_content is None:
     #         final_content = "Background task completed."
-
+    #
     #     # Save to session (mark as system message in history)
     #     session.add_message("user", f"[System: {msg.sender_id}] {msg.content}")
     #     session.add_message("assistant", final_content)
     #     self.sessions.save(session)
-
+    #
     #     return OutBoundMessage(
     #         channel=origin_channel, chat_id=origin_chat_id, content=final_content
     #     )
-
-    async def process_direct(
-        self,
-        content: str,
-        session_key: str = "cli:direct",
-        channel: str = "cli",
-        chat_id: str = "direct",
-    ) -> str:
-        """
-        Process a message directly (for CLI or cron usage).
-
-        Args:
-            content: The message content.
-            session_key: Session identifier.
-            channel: Source channel (for context).
-            chat_id: Source chat ID (for context).
-
-        Returns:
-            The agent's response.
-        """
-        msg = InBoundMessage(
-            channel=channel, sender_id="user", chat_id=chat_id, content=content
-        )
-
-        response = await self._process_message(msg)
-        return response.content if response else ""
+    #
+    # async def process_direct(
+    #     self,
+    #     content: str,
+    #     session_key: str = "cli:direct",
+    #     channel: str = "cli",
+    #     chat_id: str = "direct",
+    # ) -> str:
+    #     """
+    #     Process a message directly (for CLI or cron usage).
+    #
+    #     Args:
+    #         content: The message content.
+    #         session_key: Session identifier.
+    #         channel: Source channel (for context).
+    #         chat_id: Source chat ID (for context).
+    #
+    #     Returns:
+    #         The agent's response.
+    #     """
+    #     msg = InBoundMessage(
+    #         channel=channel, sender_id="user", chat_id=chat_id, content=content
+    #     )
+    #
+    #     response = await self._process_message(msg)
+    #     return response.content if response else ""
+    #
+    #

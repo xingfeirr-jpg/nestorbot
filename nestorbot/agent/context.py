@@ -6,8 +6,8 @@ import platform
 from pathlib import Path
 from typing import Any
 
-from nestorbot.agent.memory import MemoryStore
 from nestorbot.agent.skills import SkillsLoader
+
 
 class ContextBuilder:
     """
@@ -21,15 +21,18 @@ class ContextBuilder:
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
-        self.memory = MemoryStore(workspace)
+        # MemoryStore replaced by xMemoryRetriever (injected via build_messages)
         self.skills = SkillsLoader(workspace)
 
-    def build_system_prompt(self, skill_names: list[str] | None = None) -> str:
+    def build_system_prompt(
+        self, skill_names: list[str] | None = None, memory_context: str = ""
+    ) -> str:
         """
         Build the system prompt from bootstrap files, memory, and skills.
 
         Args:
             skill_names: Optional list of skills to include.
+            memory_context: Retrieved xMemory context strings.
 
         Returns:
             Complete system prompt.
@@ -45,9 +48,8 @@ class ContextBuilder:
             parts.append(bootstrap)
 
         # Memory context
-        memory = self.memory.get_memory_context()
-        if memory:
-            parts.append(f"# Memory\n\n{memory}")
+        if memory_context:
+            parts.append(f"# Relevant Memory\n\n{memory_context}")
 
         # Skills - progressive loading
         # 1. Always-loaded skills: include full content
@@ -94,8 +96,7 @@ You are nestorbot, a helpful AI assistant. You have access to tools that allow y
 
 ## Workspace
 Your workspace is at: {workspace_path}
-- Memory files: {workspace_path}/memory/MEMORY.md
-- Daily notes: {workspace_path}/memory/YYYY-MM-DD.md
+- Search/Memory via xMemory (graph database)
 - Custom skills: {workspace_path}/skills/{{skill-name}}/SKILL.md
 
 IMPORTANT: When responding to direct questions or conversations, reply directly with your text response.
@@ -125,6 +126,7 @@ When remembering something, write to {workspace_path}/memory/MEMORY.md"""
         media: list[str] | None = None,
         channel: str | None = None,
         chat_id: str | None = None,
+        memory_context: str = "",
     ) -> list[dict[str, Any]]:
         """
         Build the complete message list for an LLM call.
@@ -136,6 +138,7 @@ When remembering something, write to {workspace_path}/memory/MEMORY.md"""
             media: Optional list of local file paths for images/media.
             channel: Current channel (telegram, feishu, etc.).
             chat_id: Current chat/user ID.
+            memory_context: Retrieved context from xMemory.
 
         Returns:
             List of messages including system prompt.
@@ -143,7 +146,7 @@ When remembering something, write to {workspace_path}/memory/MEMORY.md"""
         messages = []
 
         # System prompt
-        system_prompt = self.build_system_prompt(skill_names)
+        system_prompt = self.build_system_prompt(skill_names, memory_context)
         if channel and chat_id:
             system_prompt += (
                 f"\n\n## Current Session\nChannel: {channel}\nChat ID: {chat_id}"

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from datetime import datetime
+from typing import Dict
 
 
 def ensure_dir(path: Path) -> Path:
@@ -89,3 +90,29 @@ def parse_session_key(key: str) -> tuple[str, str]:
     if len(parts) != 2:
         raise ValueError(f"Invalid session key: {key}")
     return parts[0], parts[1]
+
+
+def _load_prompts() -> Dict[str, str]:
+    """Load prompt templates from xMemoryPrompt directory."""
+    # Assuming path is relative to repo root or known location
+    # Adjust path as needed. Assuming project root is parent of nestorbot pkg
+    base_path = Path(__file__).parent.parent.parent / "xMemoryPrompt"
+    prompts = {}
+    try:
+        prompts["boundary"] = (base_path / "BOUNDARY_DETECT.md").read_text(
+            encoding="utf-8"
+        )
+        prompts["episode"] = (base_path / "EPISODIC_GENERATION.md").read_text(
+            encoding="utf-8"
+        )
+        prompts["semantic"] = (base_path / "SEMANTIC_GENERATION.md").read_text(
+            encoding="utf-8"
+        )
+        prompts["theme"] = (base_path / "THEME_GENERATION.md").read_text(
+            encoding="utf-8"
+        )
+    except Exception as e:
+        logger.error(f"Failed to load prompts: {e}")
+        # Fallback (empty strings or hardcoded defaults if critical)
+        return {}
+    return prompts

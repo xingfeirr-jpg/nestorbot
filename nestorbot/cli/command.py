@@ -11,7 +11,7 @@ from nestorbot import __version__, __logo__
 
 app = typer.Typer(
     name="nestorbot",
-    help=f"{__logo__} nestorbot - Personal AI Assistant with RAG",
+    help=f"{__logo__} nestorbot - Personal AI Assistant",
     no_args_is_help=True,
 )
 
@@ -171,29 +171,92 @@ This file stores important information that should persist across sessions.
         )
         console.print("  [dim]Created memory/MEMORY.md[/dim]")
 
-    # Create knowledge base directory for RAG
-    knowledge_dir = workspace / "knowledge"
-    knowledge_dir.mkdir(exist_ok=True)
-    console.print("  [dim]Created knowledge/ (for RAG documents)[/dim]")
-
 
 def _make_provider(config):
     """Create LiteLLMProvider from config. Exits if no API key found."""
     from nestorbot.providers.llm_provider import LiteLLMProvider
 
-    p = config.get_provider()
+    p_default = config.get_provider()
     model = config.agents.defaults.model
 
-    if not (p and p.api_key) and not model.startswith("bedrock/"):
-        console.print("[red]Error: No API key configured.[/red]")
+    # 1. Map all configured providers to environment variables
+    # This allows LiteLLM to switch providers (Gemini, SiliconFlow, OpenAI, etc.) automatically
+    providers = config.providers
+
+    # Gemini
+    if providers.gemini.api_key:
+        os.environ["GEMINI_API_KEY"] = providers.gemini.api_key
+
+    # OpenAI (also covers SiliconFlow if using openai compatible endpoint)
+    if providers.openai.api_key:
+        os.environ["OPENAI_API_KEY"] = providers.openai.api_key
+
+    # Anthropic
+    if providers.anthropic.api_key:
+        os.environ["ANTHROPIC_API_KEY"] = providers.anthropic.api_key
+
+    # DeepSeek
+    if providers.deepseek.api_key:
+        os.environ["DEEPSEEK_API_KEY"] = providers.deepseek.api_key
+
+    # OpenRouter
+    if providers.openrouter.api_key:
+        os.environ["OPENROUTER_API_KEY"] = providers.openrouter.api_key
+
+    # Zhipu / GLM
+    if providers.zhipu.api_key:
+        os.environ["ZHIPUAI_API_KEY"] = providers.zhipu.api_key
+        os.environ["ZAI_API_KEY"] = providers.zhipu.api_key
+
+    # VLLM / Custom
+    if providers.vllm.api_key:
+        os.environ["HOSTED_VLLM_API_KEY"] = providers.vllm.api_key
+
+    # Dashscope (Qwen)
+    if providers.dashscope.api_key:
+        os.environ["DASHSCOPE_API_KEY"] = providers.dashscope.api_key
+
+    # Moonshot
+    if providers.moonshot.api_key:
+        os.environ["MOONSHOT_API_KEY"] = providers.moonshot.api_key
+
+    # Check default provider
+    if not (p_default and p_default.api_key) and not model.startswith("bedrock/"):
+        console.print(
+            "[red]Error: No API key configured for the default agent model.[/red]"
+        )
+        console.print(f"Model: {model}")
         console.print("Set one in ~/.nestorbot/config.json under providers section")
         raise typer.Exit(1)
 
+    # 2. Determine auxiliary models (Small/Embedding)
+    # TODO: In the future, these should be configurable in config.json
+
+    # "Small Model" for Boundary/Episode Gen -> Use SiliconFlow's Qwen or similar
+    small_model = "openai/zai-org/GLM-4.5-Air"
+    # "Embedding Model" -> SiliconFlow's BAAI/bge-m3 or Qwen embedding
+    embedding_model = "openai/Qwen/Qwen3-Embedding-0.6B"
+
+    # Find the provider marked with if_mem_used=True
+    p_secondary = None
+    for _, provider_config in config.providers:
+        if provider_config.if_mem_used:
+            p_secondary = provider_config
+            break
+
+    # Fallback to openai if no specific provider is marked
+    if not p_secondary:
+        p_secondary = config.providers.openai
+
+    # Use the secondary provider config for the auxiliary model (embedding/small model)
     return LiteLLMProvider(
-        api_key=p.api_key if p else None,
-        api_base=config.get_api_base(),
+        api_key=p_default.api_key if p_default else None,
+        api_key_1=p_secondary.api_key if p_secondary else None,
+        api_base_1=p_secondary.api_base if p_secondary else None,
         default_model=model,
-        extra_headers=p.extra_headers if p else None,
+        small_model=small_model,
+        embedding_model=embedding_model,
+        extra_headers=p_default.extra_headers if p_default else None,
     )
 
 
@@ -414,88 +477,7 @@ def status():
             f"  Enabled: {'[green]✓[/green]' if tg.enabled else '[red]✗[/red]'}"
         )
         if tg.token:
-            console.print(f"  Token: {tg.token[:10]}...")
-
-        # Knowledge base status
-        knowledge_dir = workspace / "knowledge"
-        if knowledge_dir.exists():
-            doc_count = len(list(knowledge_dir.glob("*")))
-            console.print(f"\n[bold]Knowledge Base:[/bold]")
-            console.print(f"  Documents: {doc_count}")
-
-
-# ============================================================================
-# RAG Commands (Placeholder - to be implemented)
-# ============================================================================
-
-
-rag_app = typer.Typer(help="Manage RAG knowledge base")
-app.add_typer(rag_app, name="rag")
-
-
-@rag_app.command("status")
-def rag_status():
-    """Show RAG knowledge base status."""
-    from nestorbot.config.loader import load_config
-
-    config = load_config()
-    workspace = config.workspace_path
-    knowledge_dir = workspace / "knowledge"
-
-    console.print(f"{__logo__} RAG Knowledge Base Status\n")
-
-    if not knowledge_dir.exists():
-        console.print("[yellow]Knowledge base not initialized.[/yellow]")
-        console.print("Run 'nestorbot onboard' first.")
-        return
-
-    # Count documents
-    files = list(knowledge_dir.glob("**/*"))
-    file_count = len([f for f in files if f.is_file()])
-
-    console.print(f"Location: {knowledge_dir}")
-    console.print(f"Documents: {file_count}")
-
-    # TODO: Show vector store stats when RAG is implemented
-    console.print("\n[dim]RAG indexing not yet implemented.[/dim]")
-
-
-@rag_app.command("ingest")
-def rag_ingest(
-    file_path: str = typer.Argument(..., help="Path to file to ingest"),
-):
-    """Ingest a document into the knowledge base."""
-    # TODO: Implement RAG ingestion
-    console.print(f"[yellow]RAG ingestion not yet implemented.[/yellow]")
-    console.print(f"File: {file_path}")
-    console.print("\nThis feature will be added soon!")
-
-
-@rag_app.command("search")
-def rag_search(
-    query: str = typer.Argument(..., help="Search query"),
-    top_k: int = typer.Option(5, "--top-k", "-k", help="Number of results"),
-):
-    """Search the knowledge base."""
-    # TODO: Implement RAG search
-    console.print(f"[yellow]RAG search not yet implemented.[/yellow]")
-    console.print(f"Query: {query}")
-    console.print(f"Top K: {top_k}")
-    console.print("\nThis feature will be added soon!")
-
-
-@rag_app.command("clear")
-def rag_clear(
-    force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
-):
-    """Clear the knowledge base."""
-    if not force:
-        if not typer.confirm("This will delete all indexed documents. Continue?"):
-            raise typer.Exit()
-
-    # TODO: Implement RAG clear
-    console.print(f"[yellow]RAG clear not yet implemented.[/yellow]")
-
+            console.print(f"  Token: {tg.token[:3]}...")
 
 if __name__ == "__main__":
     app()
