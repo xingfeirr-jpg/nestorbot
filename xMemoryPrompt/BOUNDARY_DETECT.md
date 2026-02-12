@@ -37,7 +37,6 @@ Please evaluate based on the following 5 dimensions:
 
 ### Output Format
 Return a JSON object with the following fields:
-- `reason`: A brief explanation of your analysis based on the criteria above.
 - `should_split`: Boolean (true or false).
 
 **IMPORTANT constraints**:

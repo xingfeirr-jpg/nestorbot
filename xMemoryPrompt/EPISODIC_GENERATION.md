@@ -25,9 +25,14 @@ Please analyze the conversation to extract time information and generate a struc
     7. Notice the time information, and write the time information in the content. 
     8. When relative times (e.g., last week, next month, etc.) are mentioned in the conversation, you need to convert them to absolute dates (year, month, day). Write the converted time in parentheses after the original time reference. 
     9. **IMPORTANT**: Analyze the actual time when the conversation happened from the message timestamps or content, not the current time.
+    10. **Output Format**: Return a valid JSON object.
 
 ## Example
 If the conversation is about someone planning to go hiking and the messages have timestamps from March 14, 2024 at 3:00 PM: 
+```json
+{
     "title": "Weekend Hiking Plan March 16, 2024: Sunrise Trip to Mount Rainier", 
     "content": "On March 14, 2024 at 3:00 PM, the user expressed interest in going hiking on the upcoming weekend (March 16, 2024) and sought advice. They particularly wanted to see the sunrise at Mount Rainier, having heard the scenery is beautiful. When asked about gear, they received suggestions including hiking boots, warm clothing (as it’s cold at the summit), a flashlight, water, and high-energy food. The user decided to leave at 4:00 AM on Saturday, March 16, 2024 to catch the sunrise and planned to invite friends for the adventure. They were very excited about the trip, hoping to connect with nature.", 
     "timestamp": "2026-01-22T15:00:00"
+}
+```
