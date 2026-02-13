@@ -56,6 +56,9 @@ class GraphStore:
         self._create_vector_index(
             "semantic_embedding_index", "Semantic", "embedding", 1024
         )
+        self._create_vector_index(
+            "episode_embedding_index", "Episode", "embedding", 1024
+        )
 
         # Constraints
         queries = [
@@ -159,11 +162,27 @@ class GraphStore:
             )
 
     def add_episode(self, episode: Episode):
+        import json
+
+        # Serialize messages to JSON for storage
+        messages_json = json.dumps(
+            [
+                {
+                    "role": m.role,
+                    "content": m.content,
+                    "timestamp": m.timestamp,
+                }
+                for m in episode.messages
+            ]
+        )
+
         query = """
         MERGE (e:Episode {id: $id})
         SET e.summary = $summary,
             e.timestamp = $timestamp,
-            e.metadata = $metadata
+            e.embedding = $embedding,
+            e.metadata = $metadata,
+            e.messages = $messages
         """
         self.execute_cypher(
             query,
@@ -171,7 +190,9 @@ class GraphStore:
                 "id": episode.id,
                 "summary": episode.summary,
                 "timestamp": episode.timestamp,
+                "embedding": episode.embedding or [],
                 "metadata": str(episode.metadata),
+                "messages": messages_json,
             },
         )
 
@@ -240,6 +261,26 @@ class GraphStore:
     def clear_database(self):
         """Dangerous: Clears all data."""
         self.execute_cypher("MATCH (n) DETACH DELETE n")
+
+    def get_episode_messages(self, episode_id: str) -> List[Dict[str, Any]]:
+        """
+        Retrieve original messages for an episode.
+        Messages are stored as JSON in episode.messages property.
+        """
+        result = self.execute_cypher(
+            "MATCH (e:Episode {id: $eid}) RETURN e.messages as messages",
+            {"eid": episode_id},
+        )
+        if result and result[0].get("messages"):
+            import json
+
+            try:
+                messages = json.loads(result[0]["messages"])
+                return messages
+            except Exception as e:
+                logger.warning(f"Failed to parse episode messages: {e}")
+                return []
+        return []
 
     def find_nearest_nodes(
         self, label: str, embedding: List[float], k: int = 5

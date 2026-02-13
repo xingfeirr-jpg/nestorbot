@@ -100,11 +100,13 @@ class xMemoryManager:
         # Use generated timestamp if valid, else fallback to last message
         timestamp = episode_data.get("timestamp", messages[-1].get("timestamp", ""))
 
+        # Generate embedding for episode summary
+        episode_summary = episode_data.get("content", "No content generated")
+        episode_embedding = await self.get_embedding(episode_summary)
+
         episode = Episode(
             id=episode_id,
-            summary=episode_data.get(
-                "content", "No content generated"
-            ),  # Content is the narrative
+            summary=episode_summary,
             messages=[
                 MessageBlock(
                     content=m["content"],
@@ -113,6 +115,7 @@ class xMemoryManager:
                 )
                 for m in messages
             ],
+            embedding=episode_embedding,
             timestamp=timestamp,
             metadata={"title": episode_data.get("title", "Untitled Episode")},
         )
@@ -157,6 +160,9 @@ class xMemoryManager:
 
         # Stage 4b: Optimize Structure (Split/Merge)
         await self._optimize_structure(list(affected_theme_ids))
+
+        # Stage 4c: Update kNN Graph for affected themes and their semantics
+        await self._update_knn_graph(list(affected_theme_ids))
 
     # --- LLM Helper Methods ---
 
@@ -347,9 +353,11 @@ class xMemoryManager:
             return
 
         # --- Guided Split ---
+        # Paper uses threshold of 12 (Table 8, Appendix B)
+        MAX_THEME_SIZE = 12
         for tid in affected_theme_ids:
             bundle = next((b for b in all_bundles if b["id"] == tid), None)
-            if bundle and len(bundle["sem_embeddings"]) > 144:
+            if bundle and len(bundle["sem_embeddings"]) > MAX_THEME_SIZE:
                 logger.info(
                     f"xMemory: Theme {tid} has {len(bundle['sem_embeddings'])} semantics, "
                     f"attempting guided split..."
@@ -735,3 +743,77 @@ class xMemoryManager:
             final_score += cohesion_list[k] * penalty
 
         return final_score / K
+
+    async def _update_knn_graph(self, affected_theme_ids: List[str]):
+        """
+        Update kNN graph edges for themes and semantics.
+        Maintains top-k similarity edges for efficient traversal during retrieval.
+
+        Paper: "kNN graph for high-level navigation. To support efficient
+        retrieval without quadratic maintenance, we maintain a k-NN graph
+        among theme and semantic nodes."
+        """
+        K_NEIGHBORS = 5  # Top-k neighbors to maintain
+
+        # Update Theme-level kNN edges
+        all_themes = self.store.get_all_themes_embeddings()
+        theme_embeddings = {t["id"]: np.array(t["embedding"]) for t in all_themes}
+
+        for tid in affected_theme_ids:
+            if tid not in theme_embeddings:
+                continue
+
+            theme_emb = theme_embeddings[tid]
+
+            # Compute similarities to all other themes
+            similarities = []
+            for other_id, other_emb in theme_embeddings.items():
+                if other_id == tid:
+                    continue
+                sim = np.dot(theme_emb, other_emb) / (
+                    np.linalg.norm(theme_emb) * np.linalg.norm(other_emb) + 1e-9
+                )
+                similarities.append((other_id, float(sim)))
+
+            # Keep top-k
+            similarities.sort(key=lambda x: x[1], reverse=True)
+            top_k = similarities[:K_NEIGHBORS]
+
+            # Update edges in graph
+            for neighbor_id, score in top_k:
+                self.store.update_similarity_edge(tid, neighbor_id, "Theme", score)
+
+        # Update Semantic-level kNN edges for semantics in affected themes
+        for tid in affected_theme_ids:
+            semantics = self.store.get_semantics_in_theme(tid)
+            if not semantics:
+                continue
+
+            sem_embeddings = {s["id"]: np.array(s["embedding"]) for s in semantics}
+
+            for sid, sem_emb in sem_embeddings.items():
+                # Find top-k similar semantics across ALL themes (not just within theme)
+                # This enables cross-theme navigation
+                all_semantics = self.store.execute_cypher(
+                    "MATCH (s:Semantic) RETURN s.id as id, s.embedding as embedding LIMIT 1000"
+                )
+
+                similarities = []
+                for other in all_semantics:
+                    other_id = other["id"]
+                    if other_id == sid:
+                        continue
+                    other_emb = np.array(other["embedding"])
+                    sim = np.dot(sem_emb, other_emb) / (
+                        np.linalg.norm(sem_emb) * np.linalg.norm(other_emb) + 1e-9
+                    )
+                    similarities.append((other_id, float(sim)))
+
+                similarities.sort(key=lambda x: x[1], reverse=True)
+                top_k = similarities[:K_NEIGHBORS]
+
+                for neighbor_id, score in top_k:
+                    self.store.update_similarity_edge(sid, neighbor_id, "Semantic", score)
+
+        logger.debug(f"Updated kNN graph for {len(affected_theme_ids)} themes")
+
