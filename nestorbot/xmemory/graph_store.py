@@ -2,7 +2,10 @@ import os
 from typing import List, Dict, Any, Optional
 from neo4j import GraphDatabase, Driver
 from loguru import logger
+from dotenv import load_dotenv
 from .types import Theme, Semantic, Episode
+
+load_dotenv()
 
 
 class GraphStore:
@@ -15,8 +18,11 @@ class GraphStore:
         self,
         uri: str = "bolt://localhost:7687",
         user: str = "neo4j",
-        password: str = "hwc26499773",
+        password: str | None = None,
     ):
+        if password is None:
+            password = os.getenv("NEO4J_PSWD")
+
         self.uri = uri
         self.auth = (user, password)
         self.driver: Optional[Driver] = None
