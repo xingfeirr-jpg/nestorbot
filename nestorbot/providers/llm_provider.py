@@ -5,6 +5,7 @@ from typing import Any
 
 import litellm
 from litellm import acompletion
+from loguru import logger
 
 from nestorbot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 
@@ -23,6 +24,8 @@ class LiteLLMProvider(LLMProvider):
         api_key_1: str | None = None,
         api_base: str | None = None,
         api_base_1: str | None = None,
+        proxy: str | None = None,
+        proxy_1: str | None = None,
         default_model: str = "gemini/gemini-3-flash-preview",
         small_model: str = "zai-org/GLM-4.5-Air",  # Default SiliconFlow model
         embedding_model: str = "Qwen/Qwen3-Embedding-0.6B",  # Default SiliconFlow embedding
@@ -31,6 +34,8 @@ class LiteLLMProvider(LLMProvider):
         super().__init__(api_key, api_base)
         self.api_key_1 = api_key_1
         self.api_base_1 = api_base_1
+        self.proxy = proxy
+        self.proxy_1 = proxy_1
         self.default_model = default_model
         self.small_model = small_model
         self.embedding_model = embedding_model
@@ -74,17 +79,37 @@ class LiteLLMProvider(LLMProvider):
         Generate embedding for text using the configured embedding model.
         """
         text = text.replace("\n", " ")
+
+        # Extract model name without provider prefix
+        model = self.embedding_model.split("/")[-1] if "/" in self.embedding_model else self.embedding_model
+        # Use openai/ prefix for OpenAI-compatible endpoints
+        model = f"openai/{model}"
+
+        kwargs = {
+            "api_base": self.api_base_1,
+            "api_key": self.api_key_1,
+            "model": model,
+            "input": [text],
+        }
+        if self.proxy_1:
+            kwargs["proxy_url"] = self.proxy_1
+
         try:
-            response = await litellm.aembedding(
-                api_base=self.api_base_1,
-                api_key=self.api_key_1,
-                model=self.embedding_model,
-                input=[text],
-            )
+            response = await litellm.aembedding(**kwargs)
             return response.data[0]["embedding"]
         except Exception as e:
-            # Fallback/Error logging
-            print(f"Embedding failed: {e}")
+            # Fallback/Error logging with full context
+            logger.error(
+                "Embedding request failed",
+                extra={
+                    "model": self.embedding_model,
+                    "api_base_1": self.api_base_1,
+                    "proxy_1": self.proxy_1,
+                    "error_type": type(e).__name__,
+                    "error": str(e),
+                },
+            )
+            logger.exception("Embedding failed with exception")
             raise
 
     async def chat(
@@ -157,6 +182,10 @@ class LiteLLMProvider(LLMProvider):
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
+
+        # Handle Proxy injection
+        if self.proxy:
+            kwargs["proxy_url"] = self.proxy
 
         # Handle API Base/Header injection relative to specific providers if needed
         # But mostly we rely on Env Vars now.
@@ -234,13 +263,20 @@ class LiteLLMProvider(LLMProvider):
         This is intentionally independent from self.chat() to avoid parameter conflicts,
         since chat() is designed for the agent loop (with tools, provider auto-detection, etc.).
         """
+        # Extract model name without provider prefix, use openai/ prefix for OpenAI-compatible APIs
+        model = self.small_model.split("/")[-1] if "/" in self.small_model else self.small_model
+        if self.api_base_1 and "bigmodel.cn" in self.api_base_1:
+            model = f"openai/{model}"
+
         kwargs: dict[str, Any] = {
-            "model": self.small_model,
+            "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
 
+        if self.proxy_1:
+            kwargs["proxy_url"] = self.proxy_1
         if self.api_base_1:
             kwargs["api_base"] = self.api_base_1
         if self.api_key_1:
@@ -250,6 +286,18 @@ class LiteLLMProvider(LLMProvider):
             response = await acompletion(**kwargs)
             return self._parse_response(response)
         except Exception as e:
+            # 打印详细的小模型调用上下文，方便排查 Connection error 之类的问题
+            logger.error(
+                "Error calling small model via LiteLLMProvider.chat_small_model",
+                extra={
+                    "small_model": self.small_model,
+                    "api_base_1": self.api_base_1,
+                    "proxy_1": self.proxy_1,
+                    "error_type": type(e).__name__,
+                    "error": str(e),
+                },
+            )
+            logger.exception("Small model call raised an exception")
             return LLMResponse(
                 content=f"Error calling small model: {str(e)}",
                 finish_reason="error",

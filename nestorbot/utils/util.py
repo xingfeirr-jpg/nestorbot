@@ -1,5 +1,6 @@
 """Utility functions for nestorbot."""
 
+import os
 from pathlib import Path
 from datetime import datetime
 from typing import Dict
@@ -12,9 +13,33 @@ def ensure_dir(path: Path) -> Path:
     return path
 
 
+def get_nestorbot_home() -> Path:
+    """
+    Get the nestorbot home directory.
+
+    Priority:
+    1. NESTORBOT_HOME environment variable.
+    2. .nestorbot directory in the current project root.
+    3. Default to ~/.nestorbot.
+    """
+    env_home = os.environ.get("NESTORBOT_HOME")
+    if env_home:
+        return Path(env_home).expanduser().resolve()
+
+    # Check project root (parent of nestorbot pkg directory)
+    project_root = Path(__file__).parent.parent.parent.resolve()
+    local_nestorbot = project_root / ".nestorbot"
+
+    # If .nestorbot exists in project root, use it
+    if local_nestorbot.exists() and local_nestorbot.is_dir():
+        return local_nestorbot
+
+    return (Path.home() / ".nestorbot").resolve()
+
+
 def get_data_path() -> Path:
-    """Get the nestorbot data directory (~/.nestorbot)."""
-    return ensure_dir(Path.home() / ".nestorbot")
+    """Get the nestorbot data directory."""
+    return ensure_dir(get_nestorbot_home())
 
 
 def get_workspace_path(workspace: str | None = None) -> Path:
@@ -22,7 +47,7 @@ def get_workspace_path(workspace: str | None = None) -> Path:
     Get the workspace path.
 
     Args:
-        workspace: Optional workspace path. Defaults to ~/.nestorbot/workspace.
+        workspace: Optional workspace path. Defaults to [home]/workspace.
 
     Returns:
         Expanded and ensured workspace path.
@@ -30,7 +55,7 @@ def get_workspace_path(workspace: str | None = None) -> Path:
     if workspace:
         path = Path(workspace).expanduser()
     else:
-        path = Path.home() / ".nestorbot" / "workspace"
+        path = get_nestorbot_home() / "workspace"
     return ensure_dir(path)
 
 
@@ -94,10 +119,19 @@ def parse_session_key(key: str) -> tuple[str, str]:
 
 
 def _load_prompts() -> Dict[str, str]:
-    """Load prompt templates from xMemoryPrompt directory."""
-    # Assuming path is relative to repo root or known location
-    # Adjust path as needed. Assuming project root is parent of nestorbot pkg
-    base_path = Path(__file__).parent.parent.parent / "xMemoryPrompt"
+    """Load prompt templates from xMemoryPrompt directory.
+    
+    Supports language switching via XMEMORY_PROMPT_LANG env var:
+    - "zh" or "chinese": use xMemoryPrompt_zh (Chinese prompts)
+    - "en" or "english": use xMemoryPrompt (English prompts, default)
+    """
+    # Determine language from environment variable
+    lang = os.getenv("XMEMORY_PROMPT_LANG", "en").lower()
+    if lang in ("zh", "chinese"):
+        base_path = Path(__file__).parent.parent.parent / "xMemoryPrompt_zh"
+    else:
+        base_path = Path(__file__).parent.parent.parent / "xMemoryPrompt"
+    
     prompts = {}
     try:
         prompts["boundary"] = (base_path / "BOUNDARY_DETECT.md").read_text(
@@ -113,7 +147,6 @@ def _load_prompts() -> Dict[str, str]:
             encoding="utf-8"
         )
     except Exception as e:
-        logger.error(f"Failed to load prompts: {e}")
-        # Fallback (empty strings or hardcoded defaults if critical)
+        logger.error(f"Failed to load prompts from {base_path}: {e}")
         return {}
     return prompts

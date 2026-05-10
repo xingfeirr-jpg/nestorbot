@@ -1,0 +1,122 @@
+[
+    {
+        "id": "q1",
+        "query": "谁参与了 Project Alpha 的数据处理工作？他们各自负责什么？",
+        "category": "multi_entity_trace",
+        "ground_truth_keywords": ["Alice", "数据清洗", "知乎", "繁简体", "jieba", "Bob", "TfidfVectorizer", "正则", "停用词"]
+    },
+    {
+        "id": "q2",
+        "query": "Project Alpha 的模型性能经历了哪些优化？每次优化由谁主导？",
+        "category": "temporal_evolution",
+        "ground_truth_keywords": ["Redis缓存", "知识蒸馏", "FastAPI重构", "Bob", "David", "2.3s→200ms→80ms"]
+    },
+    {
+        "id": "q3",
+        "query": "Charlie 学习 K8s 的完整路径是什么？从入门到生产部署？",
+        "category": "learning_trace",
+        "ground_truth_keywords": ["minikube", "Nginx", "FastAPI", "Ingress", "Let's Encrypt", "阿里云", "NodePort"]
+    },
+    {
+        "id": "q4",
+        "query": "Alice 和 David 有什么技术合作？他们各自的专业领域是什么？",
+        "category": "cross_entity_relation",
+        "ground_truth_keywords": ["Alice", "数据", "David", "TensorFlow", "蒸馏", "博客联名", "知识蒸馏"]
+    },
+    {
+        "id": "q5",
+        "query": "团队成员有哪些技术栈背景？分别擅长什么？",
+        "category": "entity_attribute",
+        "ground_truth_keywords": ["Alice", "数据标注", "Bob", "模型调优", "David", "TensorFlow", "Charlie", "K8s"]
+    },
+    {
+        "id": "q6",
+        "query": "Project Alpha 和 Project Beta 之间有什么关联？谁负责协调？",
+        "category": "project_relation",
+        "ground_truth_keywords": ["Charlie", "Bob", "API对接", "Next.js", "分类API", "接口格式"]
+    },
+    {
+        "id": "q7",
+        "query": "客户 A 的问题是如何解决的？涉及哪些技术方案？",
+        "category": "problem_solving",
+        "ground_truth_keywords": ["延迟高", "Redis缓存", "PostgreSQL", "FastAPI", "蒸馏模型", "2.3s→80ms"]
+    },
+    {
+        "id": "q8",
+        "query": "David 从 TensorFlow 转向 PyTorch 遇到了什么挑战？",
+        "category": "person_journey",
+        "ground_truth_keywords": ["TensorFlow", "PyTorch", "知识蒸馏", "坑", "David", "经验"]
+    },
+    {
+        "id": "q9",
+        "query": "Charlie 的个人成长和技术学习有哪些？从项目开始到现在？",
+        "category": "personal_timeline",
+        "ground_truth_keywords": ["K8s", "minikube", "FastAPI", "Fast.ai", "PyTorch", "健身房", "半马", "日本旅游"]
+    },
+    {
+        "id": "q10",
+        "query": "Project Alpha 的中文 NLP 方案用到了哪些工具和库？",
+        "category": "technical_stack",
+        "ground_truth_keywords": ["bert-base-chinese", "jieba", "opencc", "TfidfVectorizer", "正则", "停用词"]
+    },
+    {
+        "id": "q11",
+        "query": "为什么 BERT 比多语言模型更适合 Project Alpha？",
+        "category": "decision_reason",
+        "ground_truth_keywords": ["bert-base-chinese", "中文", "David", "BERT双向编码", "理解任务", "分类"]
+    },
+    {
+        "id": "q12",
+        "query": "K8s 部署在哪些场景被应用？从测试到生产？",
+        "category": "tech_application",
+        "ground_truth_keywords": ["minikube", "Nginx", "FastAPI", "NodePort", "Ingress", "Let's Encrypt", "阿里云", "蒸馏模型"]
+    },
+    {
+        "id": "q13",
+        "query": "团队扩张过程中，Project Alpha 的分工如何演变？",
+        "category": "team_evolution",
+        "ground_truth_keywords": ["Alice", "Bob", "David", "数据工程", "模型训练", "蒸馏部署", "TensorFlow"]
+    },
+    {
+        "id": "q14",
+        "query": "哪些技术方案是为了解决性能问题而引入的？",
+        "category": "performance_optimization",
+        "ground_truth_keywords": ["Redis缓存", "FastAPI异步", "知识蒸馏", "2.3s→200ms→80ms", "吞吐量+40%"]
+    },
+    {
+        "id": "q15",
+        "query": "Alice 调研了哪些技术？分别打算用在哪里？",
+        "category": "research_trace",
+        "ground_truth_keywords": ["jieba", "竞品", "繁简体", "opencc", "RAG", "Project Beta", "问答"]
+    },
+    {
+        "id": "q16",
+        "query": "Charlie 的健身计划是怎么演进的？从健身房到半马？",
+        "category": "habit_evolution",
+        "ground_truth_keywords": ["健身房", "每周三", "New Year", "瑜伽垫", "居家瑜伽", "加班备选", "跑步", "半马"]
+    },
+    {
+        "id": "q17",
+        "query": "团队在模型选择上做过哪些讨论？最终选择是什么？",
+        "category": "decision_trail",
+        "ground_truth_keywords": ["BERT", "GPT", "bert-base-chinese", "David解释", "双向编码", "中文", "分类"]
+    },
+    {
+        "id": "q18",
+        "query": "蒸馏模型的成果是什么？谁主导的？部署在哪里？",
+        "category": "achievement_trace",
+        "ground_truth_keywords": ["David", "44MB", "0.5%精度损失", "3倍速度", "K8s", "Charlie部署", "80ms"]
+    },
+    {
+        "id": "q19",
+        "query": "项目中遇到的数据质量问题有哪些？分别如何解决？",
+        "category": "problem_solving",
+        "ground_truth_keywords": ["微博噪音", "emoji", "乱码", "正则", "停用词", "知乎繁简体", "opencc", "Alice"]
+    },
+    {
+        "id": "q20",
+        "query": "Bob 解决了哪些技术问题？他的主要贡献是什么？",
+        "category": "contribution_analysis",
+        "ground_truth_keywords": ["PostgreSQL", "连接泄漏", "Redis缓存", "FastAPI重构", "TfidfVectorizer", "API对接", "吞吐量+40%"]
+    }
+]

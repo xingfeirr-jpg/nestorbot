@@ -1,4 +1,5 @@
 import os
+import json
 from typing import List, Dict, Any, Optional
 from neo4j import GraphDatabase, Driver
 from loguru import logger
@@ -22,6 +23,12 @@ class GraphStore:
     ):
         if password is None:
             password = os.getenv("NEO4J_PSWD")
+
+        if password is None:
+            raise ValueError(
+                "Neo4j password is required. Please set NEO4J_PSWD environment variable "
+                "or create a .env file with NEO4J_PSWD=your_password"
+            )
 
         self.uri = uri
         self.auth = (user, password)
@@ -55,15 +62,21 @@ class GraphStore:
 
     def initialize_schema(self):
         """Initialize indices and constraints."""
+        import os as _os
+
         logger.info("Initializing Neo4j schema...")
 
+        # Read dimensions from config, default to 1536
+        dimensions = int(_os.environ.get("NEO4J_VECTOR_DIMENSION", "1536"))
+        logger.info(f"Using vector dimensions: {dimensions}")
+
         # Vector indices
-        self._create_vector_index("theme_embedding_index", "Theme", "embedding", 1024)
+        self._create_vector_index("theme_embedding_index", "Theme", "embedding", dimensions)
         self._create_vector_index(
-            "semantic_embedding_index", "Semantic", "embedding", 1024
+            "semantic_embedding_index", "Semantic", "embedding", dimensions
         )
         self._create_vector_index(
-            "episode_embedding_index", "Episode", "embedding", 1024
+            "episode_embedding_index", "Episode", "embedding", dimensions
         )
 
         # Constraints
@@ -90,7 +103,7 @@ class GraphStore:
     def _create_vector_index(
         self, index_name: str, label: str, property: str, dimensions: int
     ):
-        """Helper to create vector index if not exists."""
+        """Helper to create vector index if not exists, or recreate if dimensions changed."""
         try:
             check_query = "SHOW INDEXES WHERE name = $name"
             exists = self.execute_cypher(check_query, {"name": index_name})
@@ -104,7 +117,19 @@ class GraphStore:
                 self.execute_cypher(query)
                 logger.info(f"Created vector index: {index_name}")
             else:
-                logger.info(f"Index {index_name} already exists.")
+                existing_dims = exists[0].get("options", {}).get("indexConfig", {}).get("vector", {}).get("dimensions") if exists else None
+                if existing_dims and existing_dims != dimensions:
+                    logger.warning(f"Index {index_name} has {existing_dims} dims, expected {dimensions}. Dropping and recreating...")
+                    self.drop_index(index_name)
+                    query = (
+                        f"CREATE VECTOR INDEX {index_name} "
+                        f"FOR (n:{label}) ON (n.{property}) "
+                        f"OPTIONS {{indexConfig: {{ `vector.dimensions`: {dimensions}, `vector.similarity_function`: 'cosine' }}}}"
+                    )
+                    self.execute_cypher(query)
+                    logger.info(f"Recreated vector index: {index_name} with {dimensions} dims")
+                else:
+                    logger.info(f"Index {index_name} already exists with correct dimensions.")
 
         except Exception as e:
             logger.error(f"Failed to create vector index {index_name}: {e}")
@@ -125,7 +150,7 @@ class GraphStore:
                 "id": theme.id,
                 "title": theme.title,
                 "embedding": theme.embedding,
-                "metadata": str(theme.metadata),
+                "metadata": json.dumps(theme.metadata),
             },
         )
 
@@ -142,7 +167,7 @@ class GraphStore:
                 "id": semantic.id,
                 "content": semantic.content,
                 "embedding": semantic.embedding,
-                "metadata": str(semantic.metadata),
+                "metadata": json.dumps(semantic.metadata),
             },
         )
 
@@ -168,8 +193,6 @@ class GraphStore:
             )
 
     def add_episode(self, episode: Episode):
-        import json
-
         # Serialize messages to JSON for storage
         messages_json = json.dumps(
             [
@@ -197,7 +220,7 @@ class GraphStore:
                 "summary": episode.summary,
                 "timestamp": episode.timestamp,
                 "embedding": episode.embedding or [],
-                "metadata": str(episode.metadata),
+                "metadata": json.dumps(episode.metadata),
                 "messages": messages_json,
             },
         )
@@ -278,8 +301,6 @@ class GraphStore:
             {"eid": episode_id},
         )
         if result and result[0].get("messages"):
-            import json
-
             try:
                 messages = json.loads(result[0]["messages"])
                 return messages
@@ -293,7 +314,11 @@ class GraphStore:
     ) -> List[Dict[str, Any]]:
         """Find nearest nodes using vector index. Returns props and score."""
         index_name = (
-            "theme_embedding_index" if label == "Theme" else "semantic_embedding_index"
+            "theme_embedding_index"
+            if label == "Theme"
+            else "semantic_embedding_index"
+            if label == "Semantic"
+            else "episode_embedding_index"
         )
 
         query = f"""

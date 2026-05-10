@@ -68,8 +68,8 @@ def onboard():
 
     console.print(f"\n{__logo__} nestorbot is ready!")
     console.print("\nNext steps:")
-    console.print("  1. Add your API key to [cyan]~/.nestorbot/config.json[/cyan]")
-    console.print("  2. Configure Telegram token in config.json")
+    console.print(f"  1. Add your API key to [cyan]{config_path}[/cyan]")
+    console.print(f"  2. Configure Telegram token in {config_path.name}")
     console.print("  3. Start: [cyan]nestorbot gateway[/cyan]")
     console.print('  4. Or chat directly: [cyan]nestorbot agent -m "Hello!"[/cyan]')
 
@@ -176,12 +176,13 @@ This file stores important information that should persist across sessions.
 def _make_provider(config):
     """Create LiteLLMProvider from config. Exits if no API key found."""
     from nestorbot.providers.llm_provider import LiteLLMProvider
+    from nestorbot.config.schema import ProvidersConfig, ProviderConfig
 
     p_default = config.get_provider()
     model = config.agents.defaults.model
 
     # 1. Map all configured providers to environment variables
-    # This allows LiteLLM to switch providers (Gemini, SiliconFlow, OpenAI, etc.) automatically
+    # This allows LiteLLM to switch providers (Gemini, DeepSeek, OpenAI, etc.) automatically
     providers = config.providers
 
     # Gemini
@@ -230,35 +231,73 @@ def _make_provider(config):
         console.print("Set one in ~/.nestorbot/config.json under providers section")
         raise typer.Exit(1)
 
-    # 2. Determine auxiliary models (Small/Embedding)
+    # 2. Determine auxiliary provider + models (Small/Embedding)
     # TODO: In the future, these should be configurable in config.json
 
-    # "Small Model" for Boundary/Episode Gen -> Use SiliconFlow's Qwen or similar
-    small_model = "openai/zai-org/GLM-4.5-Air"
-    # "Embedding Model" -> SiliconFlow's BAAI/bge-m3 or Qwen embedding
-    embedding_model = "openai/Qwen/Qwen3-Embedding-0.6B"
+    # Find the provider marked with if_mem_used=True (and with a key)
+    # NOTE: Use model_fields to reliably iterate Pydantic fields, instead of __dict__,
+    # which may contain internal attributes only.
+    p_secondary: ProviderConfig | None = None
+    if isinstance(providers, ProvidersConfig):
+        for field_name in providers.model_fields:
+            value = getattr(providers, field_name)
+            if not isinstance(value, ProviderConfig):
+                continue
+            if value.if_mem_used and value.api_key:
+                p_secondary = value
+                break
 
-    # Find the provider marked with if_mem_used=True
-    p_secondary = None
-    for _, provider_config in config.providers:
-        if provider_config.if_mem_used:
-            p_secondary = provider_config
-            break
-
-    # Fallback to openai if no specific provider is marked
+    # Fallback: if no specific provider is marked for memory, reuse the default provider.
+    # This is the key "decoupling": any single configured provider/key can drive xMemory.
     if not p_secondary:
-        p_secondary = config.providers.openai
+        p_secondary = p_default
+
+    # Choose small / embedding models based on the secondary provider.
+    # Defaults (None) mean: use LiteLLMProvider's built-in defaults.
+    small_model: str | None = None
+    embedding_model: str | None = None
+
+    if p_secondary is providers.deepseek:
+        # DeepSeek: use chat + embedding models under the same DeepSeek key
+        small_model = "deepseek/deepseek-chat"
+        embedding_model = "deepseek/deepseek-embedding"
+    elif p_secondary is providers.openai or p_secondary is providers.openai1:
+        # OpenAI: lightweight GPT + official embedding
+        small_model = "gpt-4o-mini"
+        embedding_model = "text-embedding-3-large"
+    elif p_secondary is providers.zhipu:
+        # Zhipu: 使用官方 OpenAI 兼容接口 (https://open.bigmodel.cn/api/paas/v4)
+        # 这里沿用 scripts/xmemory_write_demo.py 中已经验证通过的配置：
+        # - small_model:  使用 Chat 小模型 glm-4-flash
+        # - embedding:    使用 embedding-2
+        # 在 LiteLLM 中通过 "openai/*" 前缀走 OpenAI 兼容路径，真正的请求由 api_base_1
+        # (即 providers.zhipu.api_base) 和 api_key_1 (providers.zhipu.api_key) 控制。
+        small_model = "openai/glm-4-flash"
+        embedding_model = "openai/embedding-2"
+    else:
+        # Generic fallback: reuse the main agent model as "small" model,
+        # and let LiteLLMProvider decide the embedding model via its defaults.
+        small_model = model
+
+    # Build kwargs for LiteLLMProvider, only overriding small/embedding if we picked them
+    provider_kwargs = {
+        "api_key": p_default.api_key if p_default else None,
+        "api_key_1": p_secondary.api_key if p_secondary else None,
+        "api_base": p_default.api_base if p_default else None,
+        "api_base_1": p_secondary.api_base if p_secondary else None,
+        "proxy": p_default.proxy if p_default else None,
+        "proxy_1": p_secondary.proxy if p_secondary else None,
+        "default_model": model,
+        "extra_headers": p_default.extra_headers if p_default else None,
+    }
+
+    if small_model:
+        provider_kwargs["small_model"] = small_model
+    if embedding_model:
+        provider_kwargs["embedding_model"] = embedding_model
 
     # Use the secondary provider config for the auxiliary model (embedding/small model)
-    return LiteLLMProvider(
-        api_key=p_default.api_key if p_default else None,
-        api_key_1=p_secondary.api_key if p_secondary else None,
-        api_base_1=p_secondary.api_base if p_secondary else None,
-        default_model=model,
-        small_model=small_model,
-        embedding_model=embedding_model,
-        extra_headers=p_default.extra_headers if p_default else None,
-    )
+    return LiteLLMProvider(**provider_kwargs)
 
 
 # ============================================================================
@@ -270,6 +309,7 @@ def _make_provider(config):
 def gateway(
     port: int = typer.Option(18790, "--port", "-p", help="Gateway port"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+    memory: bool = typer.Option(True, "--memory/--no-memory", help="Enable/Disable xMemory"),
 ):
     """Start the nestorbot gateway with Telegram channel."""
     from nestorbot.config.loader import load_config
@@ -298,6 +338,7 @@ def gateway(
         brave_api_key=config.tools.web.search.api_key or None,
         exec_config=config.tools.exec,
         restrict_to_workspace=config.tools.restrict_to_workspace,
+        use_memory=memory,
     )
 
     # Create channel manager (Telegram only)
@@ -340,6 +381,7 @@ def agent(
         None, "--message", "-m", help="Message to send to the agent"
     ),
     session_id: str = typer.Option("cli:default", "--session", "-s", help="Session ID"),
+    memory: bool = typer.Option(True, "--memory/--no-memory", help="Enable/Disable xMemory"),
 ):
     """Interact with the agent directly via CLI."""
     from nestorbot.config.loader import load_config
@@ -357,6 +399,7 @@ def agent(
         brave_api_key=config.tools.web.search.api_key or None,
         exec_config=config.tools.exec,
         restrict_to_workspace=config.tools.restrict_to_workspace,
+        use_memory=memory,
     )
 
     if message:
@@ -479,6 +522,74 @@ def status():
         )
         if tg.token:
             console.print(f"  Token: {tg.token[:3]}...")
+
+
+# ============================================================================
+# xMemory Graph Visualization
+# ============================================================================
+
+
+xmem_app = typer.Typer(help="xMemory graph visualization")
+app.add_typer(xmem_app, name="xmem")
+
+
+@xmem_app.command()
+def viz(
+    port: int = typer.Option(5000, "--port", "-p", help="Web server port"),
+    host: str = typer.Option("0.0.0.0", "--host", "-h", help="Web server host"),
+    debug: bool = typer.Option(False, "--debug", "-d", help="Enable debug mode"),
+):
+    """Start xMemory knowledge graph visualization (mind-map style).
+
+    Opens a browser at http://localhost:5000 showing:
+    - Theme (青色): Top-level topics
+    - Semantic (绿色): Factual units
+    - Episode (红色): Original conversation segments
+
+    Requires Neo4j to be running with data.
+    """
+    console.print(f"{__logo__} Starting xMemory visualization...")
+    console.print(f"[cyan]Graph:[/cyan] http://{host}:{port}")
+    console.print("[dim]Press Ctrl+C to stop[/dim]\n")
+
+    from nestorbot.web.app import create_app
+    app = create_app()
+    app.run(host=host, port=port, debug=debug)
+
+
+# ============================================================================
+# Web Dashboard (Legacy)
+# ============================================================================
+
+web_app = typer.Typer(help="Legacy web dashboard")
+app.add_typer(web_app, name="web")
+
+
+@web_app.command("legacy")
+def serve_legacy(
+    port: int = typer.Option(8000, "--port", "-p", help="Web server port"),
+    host: str = typer.Option("0.0.0.0", "--host", "-h", help="Web server host"),
+    reload: bool = typer.Option(False, "--reload", "-r", help="Enable auto-reload"),
+):
+    """Start the NestorBot web dashboard (legacy)."""
+    console.print(f"[yellow]Note:[/yellow] Use [cyan]nestorbot xmem viz[/cyan] for the new visualization")
+    import uvicorn
+
+    console.print(f"{__logo__} Starting web dashboard at http://{host}:{port}")
+    console.print("[dim]Press Ctrl+C to stop[/dim]\n")
+
+    uvicorn.run(
+        "nestorbot.web.server:app",
+        host=host,
+        port=port,
+        reload=reload,
+        log_level="info",
+    )
+
+
+# ============================================================================
+# Main Entry Point
+# ============================================================================
 
 
 if __name__ == "__main__":

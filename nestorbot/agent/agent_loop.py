@@ -46,6 +46,7 @@ class AgentLoop:
         brave_api_key: str | None = None,
         exec_config: Any | None = None,
         restrict_to_workspace: bool = False,
+        use_memory: bool = True,
     ):
         self.bus = bus
         self.provider = provider
@@ -55,22 +56,25 @@ class AgentLoop:
         self.brave_api_key = brave_api_key
         self.exec_config = exec_config
         self.restrict_to_workspace = restrict_to_workspace
+        self.use_memory = use_memory
 
         self.context = ContextBuilder(workspace)
         self.sessions = SessionManager(workspace)
         self.tools = ToolRegistry()
 
         # xMemory initialization
-        try:
-            self.xmem_store = GraphStore()  # Uses default config
-            self.xmem_store.initialize_schema()
-            self.xmem_manager = xMemoryManager(self.xmem_store, self.provider)
-            self.xmem_retriever = xMemoryRetriever(self.xmem_store, self.provider)
-        except Exception as e:
-            logger.error(f"Failed to initialize xMemory: {e}")
-            self.xmem_store = None
-            self.xmem_manager = None
-            self.xmem_retriever = None
+        self.xmem_store = None
+        self.xmem_manager = None
+        self.xmem_retriever = None
+
+        if self.use_memory:
+            try:
+                self.xmem_store = GraphStore()  # Uses default config
+                self.xmem_store.initialize_schema()
+                self.xmem_manager = xMemoryManager(self.xmem_store, self.provider)
+                self.xmem_retriever = xMemoryRetriever(self.xmem_store, self.provider)
+            except Exception as e:
+                logger.error(f"Failed to initialize xMemory: {e}")
 
         self._running = False
         self._register_default_tools()
@@ -281,6 +285,7 @@ class AgentLoop:
             channel=msg.channel,
             chat_id=msg.chat_id,
             memory_context=memory_context,
+            use_xmemory=bool(self.xmem_retriever),
         )
 
         # Agent loop
@@ -515,30 +520,31 @@ class AgentLoop:
     #         channel=origin_channel, chat_id=origin_chat_id, content=final_content
     #     )
     #
-    # async def process_direct(
-    #     self,
-    #     content: str,
-    #     session_key: str = "cli:direct",
-    #     channel: str = "cli",
-    #     chat_id: str = "direct",
-    # ) -> str:
-    #     """
-    #     Process a message directly (for CLI or cron usage).
-    #
-    #     Args:
-    #         content: The message content.
-    #         session_key: Session identifier.
-    #         channel: Source channel (for context).
-    #         chat_id: Source chat ID (for context).
-    #
-    #     Returns:
-    #         The agent's response.
-    #     """
-    #     msg = InBoundMessage(
-    #         channel=channel, sender_id="user", chat_id=chat_id, content=content
-    #     )
-    #
-    #     response = await self._process_message(msg)
-    #     return response.content if response else ""
+    async def process_direct(
+        self,
+        content: str,
+        session_id: str = "default",
+        channel: str = "cli",
+    ) -> str:
+        """
+        Process a message directly (for CLI or cron usage).
+
+        Args:
+            content: The message content.
+            session_id: Session identifier (used as chat_id).
+            channel: Source channel (for context).
+
+        Returns:
+            The agent's response.
+        """
+        msg = InBoundMessage(
+            channel=channel,
+            sender_id="user",
+            chat_id=session_id,
+            content=content,
+        )
+
+        response = await self._process_message(msg)
+        return response.content if response else ""
     #
     #

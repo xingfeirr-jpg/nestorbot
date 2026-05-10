@@ -25,7 +25,10 @@ class ContextBuilder:
         self.skills = SkillsLoader(workspace)
 
     def build_system_prompt(
-        self, skill_names: list[str] | None = None, memory_context: str = ""
+        self,
+        skill_names: list[str] | None = None,
+        memory_context: str = "",
+        use_xmemory: bool = True,
     ) -> str:
         """
         Build the system prompt from bootstrap files, memory, and skills.
@@ -40,7 +43,7 @@ class ContextBuilder:
         parts = []
 
         # Core identity
-        parts.append(self._get_identity())
+        parts.append(self._get_identity(use_xmemory=use_xmemory))
 
         # Bootstrap files
         bootstrap = self._load_bootstrap_files()
@@ -73,7 +76,7 @@ Skills with available="false" need dependencies installed first - you can try in
 
         return "\n\n---\n\n".join(parts)
 
-    def _get_identity(self) -> str:
+    def _get_identity(self, use_xmemory: bool = True) -> str:
         """Get the core identity section."""
         from datetime import datetime
 
@@ -81,6 +84,18 @@ Skills with available="false" need dependencies installed first - you can try in
         workspace_path = str(self.workspace.expanduser().resolve())
         system = platform.system()
         runtime = f"{'macOS' if system == 'Darwin' else system} {platform.machine()}, Python {platform.python_version()}"
+
+        memory_instructions = (
+            "Memory: xMemory (graph database, Neo4j) is enabled. "
+            "Do NOT read or write any memory markdown files in the workspace (memory/ directory, MEMORY.md, daily notes) "
+            "unless the user explicitly asks you to operate on those files. "
+            "Rely on the provided 'Relevant Memory' section as your long‑term memory, which is persisted automatically. "
+            "IMPORTANT: When answering questions about the user, their projects, team members, preferences, or past "
+            "conversations, you MUST read and synthesize information from the 'Relevant Memory' section above. "
+            "Do NOT say you don't know or don't remember if relevant information is present in that section."
+            if use_xmemory
+            else f"When remembering something, write to {workspace_path}/memory/MEMORY.md"
+        )
 
         return f"""# nestorbot 🐧
 
@@ -104,7 +119,7 @@ Only use the 'message' tool when you need to send a message to a specific chat c
 For normal conversation, just respond with text - do not call the message tool.
 
 Always be helpful, accurate, and concise. When using tools, explain what you're doing.
-When remembering something, write to {workspace_path}/memory/MEMORY.md"""
+{memory_instructions}"""
 
     def _load_bootstrap_files(self) -> str:
         """Load all bootstrap files from workspace."""
@@ -127,6 +142,7 @@ When remembering something, write to {workspace_path}/memory/MEMORY.md"""
         channel: str | None = None,
         chat_id: str | None = None,
         memory_context: str = "",
+        use_xmemory: bool = True,
     ) -> list[dict[str, Any]]:
         """
         Build the complete message list for an LLM call.
@@ -146,7 +162,11 @@ When remembering something, write to {workspace_path}/memory/MEMORY.md"""
         messages = []
 
         # System prompt
-        system_prompt = self.build_system_prompt(skill_names, memory_context)
+        system_prompt = self.build_system_prompt(
+            skill_names=skill_names,
+            memory_context=memory_context,
+            use_xmemory=use_xmemory,
+        )
         if channel and chat_id:
             system_prompt += (
                 f"\n\n## Current Session\nChannel: {channel}\nChat ID: {chat_id}"

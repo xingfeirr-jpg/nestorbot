@@ -8,7 +8,7 @@ from typing import Any
 
 from loguru import logger
 
-from nestorbot.utils.util import ensure_dir, safe_filename
+from nestorbot.utils.util import ensure_dir, safe_filename, get_nestorbot_home
 
 
 @dataclass
@@ -73,7 +73,7 @@ class SessionManager:
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
-        self.sessions_dir = ensure_dir(Path.home() / ".nestorbot" / "sessions")
+        self.sessions_dir = ensure_dir(get_nestorbot_home() / "sessions")
         self._cache: dict[str, Session] = {}
 
     def _get_session_path(self, key: str) -> Path:

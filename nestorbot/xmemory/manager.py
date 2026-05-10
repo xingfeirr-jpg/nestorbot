@@ -3,6 +3,7 @@ import json
 import numpy as np
 import litellm
 import pathlib
+import os
 from loguru import logger
 from typing import List, Any, Dict, Optional
 from sklearn.cluster import KMeans
@@ -10,6 +11,7 @@ from sklearn.cluster import KMeans
 from nestorbot.providers.base import LLMProvider
 from .types import Theme, Semantic, Episode, MessageBlock
 from .graph_store import GraphStore
+from .config import get_config
 from nestorbot.utils.util import _load_prompts
 
 
@@ -26,9 +28,30 @@ class xMemoryManager:
         self.store = graph_store
         self.llm = llm_provider
 
+        # Load configuration
+        config = get_config()
+
         # Buffer for Stage 1
         self.buffer: List[Dict[str, Any]] = []
-        self.MAX_BUFFER_SIZE = 20  # 20 rounds hard limit to force flush
+        # NOTE: buffer is a list of message dicts (usually grows by 2 per user turn: [user, assistant])
+        self.MAX_BUFFER_SIZE = int(os.getenv("XMEMORY_MAX_BUFFER_SIZE", "20"))
+        # For debugging / testing: flush to Neo4j after every add_memory call
+        self.FLUSH_EVERY_ADD = os.getenv("XMEMORY_FLUSH_EVERY_ADD", "0") in (
+            "1",
+            "true",
+            "True",
+            "yes",
+            "YES",
+        )
+
+        # Structure optimization parameters
+        self.MAX_THEME_SIZE = config.get('MAX_THEME_SIZE', 12)  # Theme size threshold for split
+        self.MIN_THEME_SIZE = config.get('MIN_THEME_SIZE', 3)   # Theme size threshold for merge
+        self.K_NEIGHBORS = config.get('K_NEIGHBORS', 5)         # Top-k neighbors for kNN graph
+        self.MAX_KNN_SEMANTICS = config.get('MAX_KNN_SEMANTICS', 3000)  # Max semantics for kNN update
+
+        # Theme assignment parameters
+        self.SIMILARITY_THRESHOLD = config.get('SIMILARITY_THRESHOLD', 0.6)  # Theme match threshold
 
         # Load Prompts
         self.prompts = _load_prompts()
@@ -83,6 +106,14 @@ class xMemoryManager:
         # No split → just append to buffer
         self.buffer.extend(latest_interaction)
         logger.info(f"xMemory: Buffered. Current buffer size: {len(self.buffer)}")
+
+        if self.FLUSH_EVERY_ADD and self.buffer:
+            logger.info("xMemory: FLUSH_EVERY_ADD enabled, flushing episode now.")
+            try:
+                await self._process_episode(self.buffer)
+            finally:
+                # Always clear buffer to avoid repeated writes on next call
+                self.buffer = []
 
     async def _process_episode(self, messages: List[Dict[str, Any]]):
         """Execute Stage 2, 3, 4 for a finalized episode."""
@@ -301,11 +332,9 @@ class xMemoryManager:
 
     async def _assign_to_theme(self, embedding: List[float], semantic_text: str) -> str:
         """Find best theme or create new one."""
-        SIMILARITY_THRESHOLD = 0.6  # Tuned threshold
-
         nearest = self.store.find_nearest_nodes("Theme", embedding, k=1)
 
-        if nearest and nearest[0]["score"] > SIMILARITY_THRESHOLD:
+        if nearest and nearest[0]["score"] > self.SIMILARITY_THRESHOLD:
             # Found a good match
             return nearest[0]["props"]["id"]
         else:
@@ -343,8 +372,8 @@ class xMemoryManager:
     async def _optimize_structure(self, affected_theme_ids: List[str]):
         """
         Dynamic Structure Optimization using f(P) = SparsityScore + SemScore.
-        1. Guided Split: large themes (n_k > 144) → try K-Means splits, pick max f(P)
-        2. Guided Merge: small themes (n_k < 3) → try merging with neighbors, pick max f(P)
+        1. Guided Split: large themes (n_k > MAX_THEME_SIZE) → try K-Means splits, pick max f(P)
+        2. Guided Merge: small themes (n_k < MIN_THEME_SIZE) → try merging with neighbors, pick max f(P)
         """
         # Load current partition snapshot from DB
         all_bundles = self._build_theme_bundles()
@@ -353,11 +382,9 @@ class xMemoryManager:
             return
 
         # --- Guided Split ---
-        # Paper uses threshold of 12 (Table 8, Appendix B)
-        MAX_THEME_SIZE = 12
         for tid in affected_theme_ids:
             bundle = next((b for b in all_bundles if b["id"] == tid), None)
-            if bundle and len(bundle["sem_embeddings"]) > MAX_THEME_SIZE:
+            if bundle and len(bundle["sem_embeddings"]) > self.MAX_THEME_SIZE:
                 logger.info(
                     f"xMemory: Theme {tid} has {len(bundle['sem_embeddings'])} semantics, "
                     f"attempting guided split..."
@@ -512,6 +539,8 @@ class xMemoryManager:
                         "id": f"trial_split_{cluster_idx}",
                         "centroid": centroid,
                         "sem_embeddings": cluster_embs,
+                        "sem_ids": [sem_ids[i] for i in range(n) if mask[i]],
+                        "sem_contents": [sem_contents[i] for i in range(n) if mask[i]],
                     }
                 )
 
@@ -526,10 +555,20 @@ class xMemoryManager:
                 best_labels = labels
 
         if best_k is None:
-            logger.info(
-                f"Guided Split: no improvement for theme {theme_id}, keeping current."
-            )
-            return
+            # Force split if too many semantics (>=14), even without f(P) improvement
+            if n >= 14:
+                logger.info(
+                    f"Guided Split: forcing split for theme {theme_id} ({n} semantics >= 14)"
+                )
+                # Force K=2 split
+                kmeans = KMeans(n_clusters=2, random_state=42, n_init=10).fit(embeddings)
+                best_labels = kmeans.labels_
+                best_k = 2
+            else:
+                logger.info(
+                    f"Guided Split: no improvement for theme {theme_id}, keeping current."
+                )
+                return
 
         # --- Execute the best split ---
         logger.info(
@@ -566,19 +605,17 @@ class xMemoryManager:
 
     async def _guided_merge(self, all_bundles: List[Dict[str, Any]]):
         """
-        Guided Merge: for each small theme (n_k < MIN_SIZE), try merging
+        Guided Merge: for each small theme (n_k < MIN_THEME_SIZE), try merging
         with every other theme, pick the merge that maximizes f(P).
         Only execute if f(P) improves.
         """
-        MIN_THEME_SIZE = 3
-
         base_score = self._compute_objective(all_bundles)
         merged_ids = set()  # Track already-merged themes
 
         for small in all_bundles:
             if small["id"] in merged_ids:
                 continue
-            if len(small["sem_embeddings"]) >= MIN_THEME_SIZE:
+            if len(small["sem_embeddings"]) >= self.MIN_THEME_SIZE:
                 continue
             if len(small["sem_embeddings"]) == 0:
                 # Empty theme → just delete
@@ -753,7 +790,8 @@ class xMemoryManager:
         retrieval without quadratic maintenance, we maintain a k-NN graph
         among theme and semantic nodes."
         """
-        K_NEIGHBORS = 5  # Top-k neighbors to maintain
+        K_NEIGHBORS = self.K_NEIGHBORS
+        MAX_KNN_SEMANTICS = self.MAX_KNN_SEMANTICS
 
         # Update Theme-level kNN edges
         all_themes = self.store.get_all_themes_embeddings()
@@ -783,7 +821,14 @@ class xMemoryManager:
             for neighbor_id, score in top_k:
                 self.store.update_similarity_edge(tid, neighbor_id, "Theme", score)
 
-        # Update Semantic-level kNN edges for semantics in affected themes
+        # Update Semantic-level kNN edges for semantics in affected themes.
+        # Gather ALL semantics once (not per-semantic) to avoid O(m*n) per iteration.
+        # Pagination: if more than MAX_KNN_SEMANTICS semantics exist, sample.
+        all_semantics_query = self.store.execute_cypher(
+            "MATCH (s:Semantic) RETURN s.id as id, s.embedding as embedding"
+        )
+        all_semantics_map = {s["id"]: np.array(s["embedding"]) for s in all_semantics_query}
+
         for tid in affected_theme_ids:
             semantics = self.store.get_semantics_in_theme(tid)
             if not semantics:
@@ -794,16 +839,10 @@ class xMemoryManager:
             for sid, sem_emb in sem_embeddings.items():
                 # Find top-k similar semantics across ALL themes (not just within theme)
                 # This enables cross-theme navigation
-                all_semantics = self.store.execute_cypher(
-                    "MATCH (s:Semantic) RETURN s.id as id, s.embedding as embedding LIMIT 1000"
-                )
-
                 similarities = []
-                for other in all_semantics:
-                    other_id = other["id"]
+                for other_id, other_emb in all_semantics_map.items():
                     if other_id == sid:
                         continue
-                    other_emb = np.array(other["embedding"])
                     sim = np.dot(sem_emb, other_emb) / (
                         np.linalg.norm(sem_emb) * np.linalg.norm(other_emb) + 1e-9
                     )

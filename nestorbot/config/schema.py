@@ -41,6 +41,7 @@ class ProviderConfig(BaseModel):
 
     api_key: str = ""
     api_base: str | None = None
+    proxy: str | None = None  # HTTP/SOCKS5 proxy URL
     extra_headers: dict[str, str] | None = None
     if_mem_used: bool = False
 

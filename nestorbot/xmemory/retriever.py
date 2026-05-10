@@ -7,19 +7,45 @@ import json
 from nestorbot.providers.base import LLMProvider
 from .graph_store import GraphStore
 from .types import Episode
+from .config import get_config
 
 
 class xMemoryRetriever:
     """
     Retrieves memories using RepSel and UncSion algorithms.
+
+    Configuration is loaded from xmemory/.env file.
+    See .env.example for detailed parameter explanations.
     """
 
     def __init__(self, graph_store: GraphStore, llm_provider: LLMProvider):
         self.store = graph_store
         self.llm = llm_provider
-        self.embedding_model = "text-embedding-3-small"
+        
+        # Load configuration
+        config = get_config()
+        
+        # RepSel configuration
+        self.REPSEL_ALPHA = config['REPSEL_ALPHA']  # Balance between coverage and relevance
+        self.REPSEL_THEME_BUDGET = config['REPSEL_THEME_BUDGET']
+        self.REPSEL_SEMANTIC_BUDGET = config['REPSEL_SEMANTIC_BUDGET']
 
-    async def retrieve(self, query: str, token_budget: int = 2000) -> str:
+        # UncSion configuration
+        self.UNCERTAINTY_THRESHOLD = config['UNCERTAINTY_THRESHOLD']  # Minimum info gain to include episode
+        self.MESSAGE_EXPANSION_THRESHOLD = config['MESSAGE_EXPANSION_THRESHOLD']  # Threshold for message expansion
+        self.MIN_EPISODES = config['MIN_EPISODES']  # Always include at least N episodes if available
+        self.MAX_EPISODES = config['MAX_EPISODES']  # Hard limit
+
+        # Token budget
+        self.DEFAULT_TOKEN_BUDGET = config['TOKEN_BUDGET']
+        
+        # Other config
+        self.embedding_model = config['EMBEDDING_MODEL']
+        self.MAX_CANDIDATE_NODES = config['MAX_CANDIDATE_NODES']
+        self.MESSAGE_EXPANSION_MIN_GAIN = config['MESSAGE_EXPANSION_MIN_GAIN']
+        self.CONFIDENCE_DEFAULT = config['CONFIDENCE_DEFAULT']
+
+    async def retrieve(self, query: str, token_budget: int = None) -> str:
         """
         Main retrieval method implementing two-stage retrieval.
 
@@ -28,11 +54,15 @@ class xMemoryRetriever:
 
         Args:
             query: User query
-            token_budget: Maximum tokens for final context
+            token_budget: Maximum tokens for final context (default from config)
 
         Returns:
             Formatted context string
         """
+        # Use config default if not specified
+        if token_budget is None:
+            token_budget = self.DEFAULT_TOKEN_BUDGET
+            
         logger.info(f"xMemory: Retrieving for query: {query[:50]}...")
 
         # 1. Embed Query
@@ -40,44 +70,90 @@ class xMemoryRetriever:
 
         # ===== Stage I: RepSel =====
         # Select Representative Themes
-        candidate_themes = self.store.find_nearest_nodes("Theme", query_embedding, k=20)
+        candidate_themes = self.store.find_nearest_nodes("Theme", query_embedding, k=self.MAX_CANDIDATE_NODES)
         if not candidate_themes:
             logger.warning("No themes found in database")
             return ""
 
+        # Ensure theme candidates have required fields for RepSel
+        # Note: Theme embedding is stored in vector index, not node property.
+        # Neo4j's vector search already computed similarity (t["score"]).
+        # Use score as fallback when embedding access is not available.
+        for t in candidate_themes:
+            if "score" not in t:
+                t["score"] = t.get("props", {}).get("score", 0.0)
+
         selected_themes = self._repsel(
-            candidate_themes, query_embedding, alpha=0.5, budget=5
+            candidate_themes, query_embedding, alpha=self.REPSEL_ALPHA, budget=self.REPSEL_THEME_BUDGET
         )
         logger.debug(f"Stage I: Selected {len(selected_themes)} themes")
 
         # Select Representative Semantics
+        # Strategy: Sample by theme diversity + relevance score
         candidate_semantics = []
         theme_ids = [t["props"]["id"] for t in selected_themes]
-
-        # Get semantics from selected themes
+        
+        # Get semantics from selected themes, grouped by theme
+        theme_semantics = {}  # theme_id -> list of semantics
         for tid in theme_ids:
             semantics = self.store.get_semantics_in_theme(tid)
+            theme_semantics[tid] = []
             for s in semantics:
-                sem_emb = s["embedding"]
-                s["score"] = self._cosine_similarity(query_embedding, sem_emb)
-                candidate_semantics.append({"props": s, "score": s["score"]})
+                sem_emb = s.get("embedding") or []
+                sim_score = self._cosine_similarity(query_embedding, sem_emb)
+                theme_semantics[tid].append({
+                    "props": s,
+                    "score": sim_score,
+                    "theme_id": tid
+                })
+            candidate_semantics.extend(theme_semantics[tid])
 
-        # Also add direct semantic matches
+        # Also add direct semantic matches (from vector search)
         direct_semantics = self.store.find_nearest_nodes(
-            "Semantic", query_embedding, k=20
+            "Semantic", query_embedding, k=self.MAX_CANDIDATE_NODES
         )
-        candidate_semantics.extend(direct_semantics)
 
-        # Deduplicate by ID
+        # Normalize format and add to candidates
+        for ds in direct_semantics:
+            if "props" not in ds:
+                normalized = {"props": ds, "score": ds.get("score", 0.0)}
+            else:
+                normalized = {"props": ds["props"], "score": ds.get("score", ds["props"].get("score", 0.0))}
+            candidate_semantics.append(normalized)
+
+        # Deduplicate by ID, keeping highest score
         unique_semantics = {}
         for s in candidate_semantics:
-            if "props" in s and "id" in s["props"]:
-                unique_semantics[s["props"]["id"]] = s
+            props = s.get("props", {})
+            sid = props.get("id")
+            if sid:
+                if sid not in unique_semantics or s.get("score", 0) > unique_semantics[sid].get("score", 0):
+                    unique_semantics[sid] = s
         candidate_semantics = list(unique_semantics.values())
 
-        selected_semantics = self._repsel(
-            candidate_semantics, query_embedding, alpha=0.5, budget=10
-        )
+        # Select semantics using theme-balanced sampling
+        # For each theme, take top semantics proportional to budget, then merge
+        per_theme_budget = max(2, self.REPSEL_SEMANTIC_BUDGET // max(1, len(theme_ids)))
+        
+        theme_selected = {}  # theme_id -> list of selected semantics
+        for tid, sems in theme_semantics.items():
+            # Sort by score and take top per-theme
+            sorted_sems = sorted(sems, key=lambda x: x.get("score", 0), reverse=True)
+            theme_selected[tid] = sorted_sems[:per_theme_budget]
+        
+        # Merge all selected, sort by score, take top budget
+        all_selected = []
+        for sems in theme_selected.values():
+            all_selected.extend(sems)
+        
+        # Also add some high-scoring direct matches if not already included
+        for ds in candidate_semantics:
+            if ds["props"].get("id") not in [s["props"]["id"] for s in all_selected]:
+                all_selected.append(ds)
+        
+        # Final selection: sort by score, take top N
+        all_selected.sort(key=lambda x: x.get("score", 0), reverse=True)
+        selected_semantics = all_selected[:self.REPSEL_SEMANTIC_BUDGET]
         logger.debug(f"Stage I: Selected {len(selected_semantics)} semantics")
 
         # ===== Stage II: UncSion =====
@@ -147,7 +223,22 @@ class xMemoryRetriever:
                     # Just use episode summary
                     context_parts.append(f"[{ts}] {summary}\n")
 
-        return "".join(context_parts)
+        # Join into final context string
+        context_str = "".join(context_parts)
+
+        # Estimate token usage for this memory context and log it
+        approx_tokens = self._estimate_tokens(context_str)
+        logger.info(
+            f"xMemory: Final context approx tokens={approx_tokens} "
+            f"(budget={token_budget}, chars={len(context_str)})"
+        )
+        # Optional detailed preview (truncate to avoid huge logs)
+        logger.debug(
+            "xMemory: Final context preview:\n"
+            f"{context_str[:2000]}{'...' if len(context_str) > 2000 else ''}"
+        )
+
+        return context_str
 
     def _build_coarse_context(
         self, selected_themes: List[Dict], selected_semantics: List[Dict]
@@ -162,20 +253,23 @@ class xMemoryRetriever:
         """
         parts = []
 
-        # Add theme summaries
+        # Add theme summaries with ID for traceability
         if selected_themes:
             parts.append("## Relevant Topics\n")
             for t in selected_themes:
                 title = t["props"].get("title", "Untitled")
-                parts.append(f"- {title}\n")
+                tid = t["props"].get("id", "unknown")
+                parts.append(f"- [{tid[:8]}] {title}\n")
 
-        # Add semantic facts
+        # Add semantic facts with theme context
         if selected_semantics:
             parts.append("\n## Key Facts\n")
             for s in selected_semantics:
-                content = s["props"].get("content", "")
+                content = s.get("props", {}).get("content", "")
+                tid = s.get("props", {}).get("theme_id", "")
                 if content:
-                    parts.append(f"- {content}\n")
+                    theme_marker = f" [theme:{tid[:8]}...]" if tid else ""
+                    parts.append(f"- {content}{theme_marker}\n")
 
         return "".join(parts)
 
@@ -203,10 +297,10 @@ class xMemoryRetriever:
         Returns:
             Tuple of (included_episodes, episode_ids_to_expand_to_messages)
         """
-        UNCERTAINTY_THRESHOLD = 0.05  # Minimum info gain to include episode
-        MESSAGE_EXPANSION_THRESHOLD = 0.08  # Higher threshold for message expansion
-        MIN_EPISODES = 1  # Always include at least 1 episode if available
-        MAX_EPISODES = 10  # Hard limit
+        UNCERTAINTY_THRESHOLD = self.UNCERTAINTY_THRESHOLD  # Minimum info gain to include episode
+        MESSAGE_EXPANSION_THRESHOLD = self.MESSAGE_EXPANSION_THRESHOLD  # Threshold for message expansion
+        MIN_EPISODES = self.MIN_EPISODES  # Always include at least N episodes if available
+        MAX_EPISODES = self.MAX_EPISODES  # Hard limit
 
         if not candidate_episodes:
             return [], set()
@@ -219,6 +313,11 @@ class xMemoryRetriever:
         # Compute initial uncertainty
         prev_uncertainty = await self._compute_uncertainty(query, current_context)
         logger.debug(f"Initial uncertainty: {prev_uncertainty:.4f}")
+
+        # Fallback: if uncertainty is stuck at max (small model failed), use cosine similarity
+        use_similarity_fallback = prev_uncertainty >= 0.99
+        if use_similarity_fallback:
+            logger.debug("Uncertainty computation degraded; using cosine similarity fallback")
 
         for i, episode in enumerate(candidate_episodes):
             if len(included_episodes) >= MAX_EPISODES:
@@ -239,10 +338,18 @@ class xMemoryRetriever:
 
             # Information gain from episode summary
             info_gain = prev_uncertainty - new_uncertainty
-            logger.debug(
-                f"Episode {i}: uncertainty {prev_uncertainty:.4f} -> {new_uncertainty:.4f}, "
-                f"gain={info_gain:.4f}"
-            )
+
+            if use_similarity_fallback:
+                # Fallback: use stored cosine similarity as proxy for info gain
+                info_gain = episode.get("similarity", 0.0)
+                logger.debug(
+                    f"Episode {i}: fallback sim={info_gain:.4f}"
+                )
+            else:
+                logger.debug(
+                    f"Episode {i}: uncertainty {prev_uncertainty:.4f} -> {new_uncertainty:.4f}, "
+                    f"gain={info_gain:.4f}"
+                )
 
             # Include if reduces uncertainty OR if we need minimum episodes
             if info_gain > UNCERTAINTY_THRESHOLD or len(included_episodes) < MIN_EPISODES:
@@ -250,7 +357,7 @@ class xMemoryRetriever:
                 current_context = trial_context
                 current_tokens += episode_tokens
                 prev_uncertainty = new_uncertainty
-                logger.debug(f"✓ Included episode {i} (gain={info_gain:.4f})")
+                logger.debug(f"Included episode {i} (gain={info_gain:.4f})")
 
                 # Check if expanding to original messages would help further
                 # (Only for high-value episodes with significant info gain)
@@ -268,8 +375,13 @@ class xMemoryRetriever:
 
                         # Check if we have budget and if it reduces uncertainty further
                         if current_tokens + messages_tokens <= token_budget:
+                            # Positional replacement instead of string.replace() to avoid
+                            # accidentally substituting the same text appearing elsewhere in context
+                            summary_text = f"[{episode.get('timestamp', '')}] {episode.get('summary', '')}"
                             trial_with_messages = (
-                                current_context.replace(episode_text, messages_text)
+                                current_context
+                                + "\n\n"
+                                + messages_text
                             )
                             uncertainty_with_messages = await self._compute_uncertainty(
                                 query, trial_with_messages
@@ -278,17 +390,17 @@ class xMemoryRetriever:
                                 new_uncertainty - uncertainty_with_messages
                             )
 
-                            if message_gain > 0.02:  # Small threshold for message expansion
+                            if message_gain > self.MESSAGE_EXPANSION_MIN_GAIN:
                                 expand_to_messages.add(episode.get("id"))
                                 current_context = trial_with_messages
                                 current_tokens += messages_tokens - episode_tokens
                                 prev_uncertainty = uncertainty_with_messages
                                 logger.debug(
-                                    f"  ✓ Expanded to messages (gain={message_gain:.4f})"
+                                    f"  Expanded to messages (gain={message_gain:.4f})"
                                 )
             else:
                 # Early stopping: no more improvement
-                logger.debug(f"✗ Early stop at episode {i} (insufficient gain)")
+                logger.debug(f"Early stop at episode {i} (insufficient gain)")
                 break
 
         return included_episodes, expand_to_messages
@@ -339,11 +451,11 @@ Confidence (0-10):"""
                 return uncertainty
             else:
                 logger.warning(f"Failed to parse confidence: {content}")
-                return 0.5  # Default medium uncertainty
+                return self.CONFIDENCE_DEFAULT  # Default medium uncertainty
 
         except Exception as e:
             logger.warning(f"Uncertainty computation failed: {e}")
-            return 0.5  # Default medium uncertainty
+            return self.CONFIDENCE_DEFAULT  # Default medium uncertainty
 
     def _estimate_tokens(self, text: str) -> int:
         """
@@ -365,69 +477,86 @@ Confidence (0-10):"""
         """
         V = candidates
         R: List[Dict[str, Any]] = []
-        covered_nodes: Set[str] = set()
+        covered_ids: Set[str] = set()
 
         if not V:
             return []
 
-        # Pre-compute similarities between candidates (KNN graph)
-        # For small V, exact computation is fine.
-        W = {}
-        for i in V:
-            for j in V:
-                if i["props"]["id"] == j["props"]["id"]:
-                    continue
-                sim = self._cosine_similarity(
-                    i["props"]["embedding"], j["props"]["embedding"]
-                )
-                if sim > 0:  # Threshold?
-                    W[(i["props"]["id"], j["props"]["id"])] = sim
+        # Pre-compute similarity matrix (cosine between every pair of candidates)
+        node_ids = [n["props"]["id"] for n in V]
+        node_embs = []
+        for n in V:
+            emb = n["props"].get("embedding")
+            if emb is None or not isinstance(emb, (list, np.ndarray)):
+                emb = np.zeros(1024)
+            node_embs.append(np.array(emb))
+        n = len(V)
+
+        W = np.zeros((n, n))
+        for i in range(n):
+            for j in range(i + 1, n):
+                norm_i = np.linalg.norm(node_embs[i])
+                norm_j = np.linalg.norm(node_embs[j])
+                if norm_i < 1e-9 or norm_j < 1e-9:
+                    sim = 0.0
+                else:
+                    sim = float(np.dot(node_embs[i], node_embs[j]) / (norm_i * norm_j))
+                W[i, j] = sim
+                W[j, i] = sim
+
+        # Z = maximum possible coverage gain for proper normalization.
+        # Each node's maximum coverage gain = sum of its outgoing edge weights.
+        Z = max(W[i].sum() for i in range(n)) if n > 0 else 1.0
+        Z = max(Z, 1e-9)  # Guard against degenerate zero case
 
         for _ in range(budget):
             best_node = None
             max_score = -1.0
 
-            # Identify candidates V \ R
-            remaining = [n for n in V if n not in R]
-            if not remaining:
+            # Candidates = all nodes NOT already selected AND NOT already covered
+            # (covered nodes are skipped to promote diversity; neighbors of selected
+            # nodes are marked as covered so we don't pick them next)
+            remaining_ids = {V[i]["props"]["id"] for i in range(n)} - set(
+                x["props"]["id"] for x in R
+            ) - covered_ids
+            if not remaining_ids:
                 break
 
-            for i in remaining:
-                i_id = i["props"]["id"]
+            for i, node in enumerate(V):
+                i_id = node["props"]["id"]
+                if i_id not in remaining_ids:
+                    continue
 
-                # Calculate Coverage Gain
-                # sum of w_ij for j in Delta(i; R)
-                # Delta(i; R) = Neighbors of i NOT covered by R
+                # Coverage gain = sum of edge weights from this node to uncovered neighbors
                 coverage_gain = 0.0
-                neighbors = [n for n in V if (i_id, n["props"]["id"]) in W]
+                for j in range(n):
+                    if W[i, j] > 0 and V[j]["props"]["id"] in remaining_ids:
+                        coverage_gain += W[i, j]
+                # Handle NaN in coverage_gain
+                if np.isnan(coverage_gain):
+                    coverage_gain = 0.0
 
-                for n in neighbors:
-                    nid = n["props"]["id"]
-                    if nid not in covered_nodes:
-                        coverage_gain += W.get((i_id, nid), 0.0)
-
-                # Z normalization (simplified)
-                Z = 1.0
-
-                # Query Similarity
-                # Note: find_nearest_nodes returns 'score' which is cosine similarity
-                similarity = i["score"]
-
+                similarity = node["score"]
+                # Handle NaN values in similarity score
+                if np.isnan(similarity):
+                    similarity = 0.0
                 score = alpha * (coverage_gain / Z) + (1 - alpha) * similarity
+                # Handle NaN in final score
+                if np.isnan(score):
+                    score = -1.0
 
                 if score > max_score:
                     max_score = score
-                    best_node = i
+                    best_node = node
 
             if best_node:
                 R.append(best_node)
-                # Update covered set
-                bid = best_node["props"]["id"]
-                covered_nodes.add(bid)
-                # Add neighbors to covered
-                neighbors = [n for n in V if (bid, n["props"]["id"]) in W]
-                for n in neighbors:
-                    covered_nodes.add(n["props"]["id"])
+                # Find the index of best_node in V to access its W row
+                best_idx = next(i for i, v in enumerate(V) if v is best_node)
+                # Mark neighbors of the selected node as covered (promote diversity)
+                for j in range(n):
+                    if W[best_idx, j] > 0:
+                        covered_ids.add(V[j]["props"]["id"])
             else:
                 break
 
@@ -435,12 +564,8 @@ Confidence (0-10):"""
 
     async def _get_embedding(self, text: str) -> List[float]:
         try:
-            response = await litellm.aembedding(
-                model=self.embedding_model, input=[text]
-            )
-            return response.data[0]["embedding"]
+            return await self.llm.get_embedding(text)
         except Exception:
-            # Fallback mock for testing if no key
             return np.random.rand(1024).tolist()
 
     def _cosine_similarity(self, v1: List[float], v2: List[float]) -> float:

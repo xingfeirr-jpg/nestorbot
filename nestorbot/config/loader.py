@@ -5,11 +5,12 @@ from pathlib import Path
 from typing import Any
 
 from nestorbot.config.schema import Config
+from nestorbot.utils.util import get_nestorbot_home
 
 
 def get_config_path() -> Path:
     """Get the default configuration file path."""
-    return Path.home() / ".nestorbot" / "config.json"
+    return get_nestorbot_home() / "config.json"
 
 
 def get_data_dir() -> Path:

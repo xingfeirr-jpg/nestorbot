@@ -1,113 +1,116 @@
-<div align="center">
-  <img 
-    src="assets/nestorbot_logo.png"
-    alt="nestorbot"
-    width="550">
-  <h1>nestorbot: Personal AI Assistant</h1>
-</div>
+# nestorbot
 
-🐧 nestorbot is an personal AI Agent assistant inspired by nanobot(https://github.com/HKUDS/nanobot).
+A lightweight personal AI assistant with long-term memory.
 
-## Key Features of nestorbot
+## What is nestorbot?
 
+nestorbot is a personal AI assistant that can chat with you through Telegram, CLI, or Web interface. Unlike regular chatbots, nestorbot has a built-in memory system called **xMemory** that learns from your conversations over time, enabling it to provide personalized and context-aware responses.
 
-## Architecture
-<img src="assets/agent_arch.png" alt="nestorbot architecture">
+## Features
 
-## Projcet Structure
-```
-nestorbot/
-├── nestorbot/                  # Main package
-│   ├── __init__.py             # Package entry, version info
-│   ├── __main__.py             # CLI entry point
-│   ├── agent/                  # Agent core logic
-│   │   ├── agent_loop.py       # Main agent processing loop
-│   │   ├── context.py          # Context & prompt builder
-│   │   ├── memory.py           # Memory management (daily/long-term)
-│   │   ├── skills.py           # Skills loader
-│   │   └── tools/              # Agent tools
-│   │       ├── base.py         # Tool base class
-│   │       ├── registry.py     # Tool registry
-│   │       ├── fs_tools.py     # File system tools (read/write/edit)
-│   │       └── shell.py        # Shell command execution
-│   ├── channels/               # Chat channel integrations
-│   │   ├── base.py             # Channel base class
-│   │   ├── manager.py          # Channel manager
-│   │   └── telegram.py         # Telegram bot implementation
-│   ├── cli/                    # Command line interface
-│   │   └── command.py          # CLI commands (onboard, gateway, agent)
-│   ├── config/                 # Configuration management
-│   │   ├── loader.py           # Config file loader
-│   │   └── schema.py           # Pydantic config schemas
-│   ├── msgbus/                 # Message bus for async communication
-│   │   ├── events.py           # Message event types
-│   │   └── queue.py            # Async message queue
-│   ├── providers/              # LLM provider integrations
-│   │   ├── base.py             # Provider base class
-│   │   └── llm_provider.py     # LiteLLM provider implementation
-│   ├── session/                # Session management
-│   │   └── manager.py          # Conversation history manager
-│   ├── skills/                 # Built-in skills (markdown instructions)
-│   ├── rag/                    # RAG module (TODO)
-│   └── utils/                  # Utility functions
-│       └── util.py             # Helper functions
-├── assets/                     # Images and logos
-├── docs/                       # Documentation
-├── test/                       # Test files
-├── workspace/                  # Default workspace (gitignored)
-├── pyproject.toml              # Project config & dependencies
-├── README.md                   # This file
-└── SECURITY.md                 # Security guidelines
-```
+- **Multi-Platform Support** - Chat via Telegram bot, command line, or web browser
+- **Tool-Augmented Agent** - Can read/write files and execute shell commands when needed
+- **Long-term Memory (xMemory)** - Stores and organizes your conversation history in a knowledge graph
+- **LLM Agnostic** - Works with OpenAI, Anthropic, Ollama, and 100+ other LLM providers via LiteLLM
 
-## Quick Start
+## Prerequisites
 
-## Chat App
-Chat to your nestorbot through Telegram anytime
+- Python 3.11 or higher
+- Neo4j Database (required for xMemory)
+- LLM API keys (OpenAI, Anthropic, etc.)
 
-| Channel | Setup |
-|---------|-------|
-| **Telegram** | Token |
-
-<details>
-<summary><b style="color: green">Telegram</b></summary>
-
-#### 1. Create a new bot and get your id
-- Open Telegram and search `@BotFather`
-
-  <img src="assets/botfather.png" alt="Telegram @BotFather" width="500">
-- Send `/newbot` to create a new bot for your nestorbot, then follow prompts
-- Then BotFather will send the token, copy the token
-- Get your user ID from `@userinfobot` on Telegram.
-
-  <img src="assets/userinfobot.png" alt="Telegram @userinfobot" width="500">
-
-#### 2. Configure
-
-```json
-{
-  "channels": {
-    "telegram": {
-      "enabled": true,
-      "token": "YOUR_BOT_TOKEN",
-      "allowFrom": ["YOUR_USER_ID"]
-    }
-  }
-}
-```
-
-**3. Run**
+## Installation
 
 ```bash
-nanobot gateway
+git clone https://github.com/stalwarthuang/nestorbot.git
+cd nestorbot
+pip install -e .
 ```
 
-</details>
+## Configuration
+
+Create a `.env` file in the project root:
+
+```bash
+# LLM API Keys (at least one required)
+OPENAI_API_KEY=sk-...
+# ANTHROPIC_API_KEY=sk-ant-...
+
+# Neo4j Database (required)
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=your_password
+
+# Telegram (optional, for Telegram bot mode)
+# TELEGRAM_BOT_TOKEN=your_bot_token
+# TELEGRAM_ALLOWED_USERS=your_user_id
+```
+
+### Setting up Neo4j
+
+1. Install [Neo4j Desktop](https://neo4j.com/download/) or use Neo4j Aura cloud
+2. Create a new database
+3. Copy the connection details to your `.env` file
+
+## How to Run
+
+### CLI Mode
+
+Interactive chat in your terminal:
+
+```bash
+nestorbot agent
+```
+
+### Telegram Bot Mode
+
+Start the Telegram bot:
+
+```bash
+nestorbot gateway
+```
+
+Before using Telegram, create a bot via [@BotFather](https://t.me/BotFather) and get your user ID from [@userinfobot](https://t.me/userinfobot).
+
+### Web Interface
+
+Start the web server:
+
+```bash
+nestorbot web
+```
+
+Then open http://localhost:8000 in your browser.
+
+## Project Structure
+
+```
+nestorbot/
+├── agent/           # Core agent logic, tools, and context building
+├── channels/        # Telegram bot integration
+├── cli/             # Command-line interface commands
+├── config/          # Configuration schemas and loading
+├── providers/       # LLM provider integrations
+├── session/         # Conversation history management
+├── web/             # Web interface (FastAPI)
+├── xmemory/         # Long-term memory system
+│   ├── manager.py   # Memory pipeline (boundary detection, episode generation, etc.)
+│   ├── graph_store.py # Neo4j graph operations
+│   └── retriever.py  # Memory retrieval
+└── utils/           # Helper functions
+```
+
+## Dependencies
+
+| Package | Purpose |
+|---------|---------|
+| litellm | LLM integration (100+ models) |
+| neo4j | Knowledge graph storage |
+| python-telegram-bot | Telegram bot |
+| fastapi, uvicorn | Web interface |
+| typer, rich | CLI interface |
+| numpy, scikit-learn | Memory optimization |
 
 ## License
 
-This project is licensed under the MIT License.
-
-## Acknowledgements
-
-This project is based on nanobot (MIT License). Original copyright © 2025 nanobot contributors.
+MIT License

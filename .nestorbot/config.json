@@ -1,0 +1,99 @@
+{
+  "agents": {
+    "defaults": {
+      "workspace": "D:/桌面/nestorbot/.nestorbot/workspace",
+      "model": "deepseek/deepseek-chat",
+      "maxTokens": 8192,
+      "temperature": 0.7,
+      "maxToolIterations": 20
+    }
+  },
+  "channels": {
+    "telegram": {
+      "enabled": false,
+      "token": "",
+      "allowFrom": [],
+      "proxy": null
+    }
+  },
+  "providers": {
+    "gemini": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "openai": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "openai1": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "anthropic": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "openrouter": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "deepseek": {
+      "apiKey": "sk-a2f2a0531a4b4daa9af4eaee93a11a7a",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "groq": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "zhipu": {
+      "apiKey": "ea564c0f896342dd8afb3d81371b5b55.5XA0PFh97Wv0O5xv",
+      "apiBase": "https://open.bigmodel.cn/api/paas/v4",
+      "extraHeaders": null,
+      "ifMemUsed": true
+    },
+    "dashscope": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "moonshot": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    },
+    "vllm": {
+      "apiKey": "",
+      "apiBase": null,
+      "extraHeaders": null,
+      "ifMemUsed": false
+    }
+  },
+  "tools": {
+    "web": {
+      "search": {
+        "apiKey": "",
+        "maxResults": 5
+      }
+    },
+    "exec": {
+      "timeout": 60
+    },
+    "restrictToWorkspace": false
+  }
+}

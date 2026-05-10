@@ -10,7 +10,7 @@ from telegram.ext import Application, MessageHandler, filters, ContextTypes
 from nestorbot.msgbus.events import OutBoundMessage
 from nestorbot.msgbus.queue import MessageBus
 from nestorbot.channels.base import BaseChannel
-from nestorbot.config.schema import TelegramConfig
+from nestorbot.utils.util import get_nestorbot_home
 
 
 def _markdown_to_telegram_html(text: str) -> str:
@@ -250,9 +250,7 @@ class TelegramChannel(BaseChannel):
                 )
 
                 # Save to workspace/media/
-                from pathlib import Path
-
-                media_dir = Path.home() / ".nestorbot" / "media"
+                media_dir = get_nestorbot_home() / "media"
                 media_dir.mkdir(parents=True, exist_ok=True)
 
                 file_path = media_dir / f"{media_file.file_id[:16]}{ext}"
